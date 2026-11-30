@@ -502,13 +502,17 @@ control plane.
 ```
 
 The response body is `{{tasks.<task>.outputs.result}}`. Without a
-`successCondition`, any 2xx response succeeds. Use either `body` or
-`bodyFrom.bytes`. TLS verification is enabled by default;
+`successCondition`, any 2xx response succeeds. Conditions can inspect the
+request method, URL, body, literal headers, response status, body, and headers.
+Secret-backed header values are sent with the request but intentionally
+excluded from `request.headers` during condition evaluation. Use either `body`
+or `bodyFrom.bytes`. TLS verification is enabled by default;
 `insecureSkipVerify: true` disables certificate and hostname verification and
 should be limited to controlled endpoints. Redirects are not followed, unsafe
 destinations are blocked, and HTTP requests are not automatically retried.
-Debug Events include the response status code and bounded, redacted response
-details.
+Debug Events include the redacted rendered request, response status code, and
+bounded, redacted response details. Resolved Secret values are never included;
+redaction and truncation metadata identifies diagnostics that were altered.
 
 ## 4. Lifecycle verbs
 

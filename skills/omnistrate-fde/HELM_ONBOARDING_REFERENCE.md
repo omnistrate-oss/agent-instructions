@@ -1586,8 +1586,12 @@ Important HTTP behavior:
 
 - The response body is `{{tasks.<task>.outputs.result}}`.
 - Without `successCondition`, any 2xx response succeeds and other status codes
-  fail the task. Conditions can inspect `request.*` and `response.statusCode`,
-  `response.body`, and `response.headers`.
+  fail the task. Conditions can inspect `request.method`, `request.url`,
+  `request.body`, `request.bodyBytes`, `request.headers`,
+  `response.statusCode`, `response.body`, and `response.headers`.
+  `request.headers` includes only headers configured with a literal `value`;
+  secret-backed `valueFrom.secretKeyRef` values are sent with the request but
+  intentionally excluded from condition evaluation.
 - Use either `body` or `bodyFrom.bytes`, not both.
 - TLS verification is enabled by default. `insecureSkipVerify: true` disables
   certificate and hostname verification; use it only for a controlled endpoint
@@ -1600,9 +1604,13 @@ Important HTTP behavior:
 - HTTP requests are not automatically retried because retrying a non-idempotent
   request can duplicate an operation.
 
-HTTP Debug Events include the response status code and bounded, redacted
-response details. Password, secret, token, API-key, private-key, and credential
-fields are redacted.
+HTTP Debug Events include the redacted rendered request, response status code,
+and bounded, redacted response details. The rendered request exposes the method,
+URL, headers or Secret selectors, body source, bounded body, timeout, success
+condition, and TLS-skip setting without exposing resolved Secret values.
+Password, secret, token, API-key, private-key, credential, authorization,
+cookie, and session values are redacted; truncation and redaction metadata is
+included when applicable.
 
 ### Helm custom-workflow example
 

@@ -86,8 +86,11 @@ it returns the whole operator build guide: the lifecycle-verb table, a complete
 create-workflow example, the minimal plan shape, and the backup/restore context.
 Nothing else in the toolset gives you a copyable end-to-end workflow.
 When the request includes ContainerSet, HTTP, custom workflows, or automatic
-post-operation verification, also run
-`omctl docs search "Advanced Workflow Templates" --limit 10`.
+post-operation verification, read `OPERATOR_ONBOARDING_REFERENCE.md` and also run
+`omctl docs search "Advanced Workflow Templates" --limit 10`. The search is
+fuzzy: use the result only when it includes the exact **Advanced Workflow
+Templates** page, and ignore unrelated matches when that page is not yet in the
+published documentation index.
 
 Also note: no `enum` is emitted anywhere in the schema, so api-param `type:` values
 and `cloudProvider` values must come from the prose
