@@ -281,7 +281,7 @@ Common system parameters in Terraform templates:
 
 | Parameter | Description |
 |-----------|-------------|
-| `$sys.id` | Unique deployment identifier — use for resource naming to avoid collisions |
+| `$sys.id` | Unique deployment identifier — use for resource naming to avoid collisions. Use `$sys.id`, never `$sys.instanceId`, in Terraform: `$sys.instanceId` exists only in custom workflows and fails the build with `missing terraform file references: ["$.instanceId"]` |
 | `$sys.deploymentCell.region` | Target deployment region |
 | `$sys.deploymentCell.cloudProviderNetworkID` | VPC / VNet / Network ID |
 | `$sys.deploymentCell.cidrRange` | CIDR range of the deployment cell |

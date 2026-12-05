@@ -263,8 +263,10 @@ then deploy instances with `--customer-account-id`).
    1-member cluster. Use a product-specific key (`memberCount`, `brokerCount`).
 8. **Only documented variables exist**: `$sys.*`, `$var.*`, `$func.*` — the
    real vocabulary is tabled in the reference (`$sys.instanceId`,
-   `$sys.namespace`, `$sys.deploymentCell.region`, ...). `$sys.id` does not
-   exist. Concatenation requires `{{ }}`.
+   `$sys.namespace`, `$sys.deploymentCell.region`, ...). `$sys.id` is the general
+   system parameter and also resolves in custom workflows; `$sys.instanceId`
+   exists only in the custom workflow context (never use it in Terraform).
+   Concatenation requires `{{ }}`.
 9. **Thread every template input explicitly.** Workflow `arguments.parameters`
    → entrypoint template `inputs` → dag task `arguments` → leaf template
    `inputs`. Verbose, but any skipped hop renders empty.

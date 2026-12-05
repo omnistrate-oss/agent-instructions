@@ -823,7 +823,7 @@ manifest: |
 |---|---|
 | `$var.<key>` | API parameter value |
 | `$sys.namespace` | per-instance namespace (`instance-<id>`) |
-| `$sys.instanceId` | instance id — use as CR `metadata.name` |
+| `$sys.instanceId` | instance id — use as CR `metadata.name` (custom workflow context only; `$sys.id` holds the same value and also works in workflows) |
 | `$sys.deploymentCell.region` | cell region |
 | `$sys.deploymentCell.publicSubnetIDs[*].id` | subnet ids |
 | `$sys.compute.node.instanceType` | node instance type in play |
@@ -836,7 +836,10 @@ manifest: |
 | `$func.base64encode(x)` | e.g. secret `data:` values |
 
 Concatenation needs `{{ }}`: `host: "reader-{{ $sys.network.externalClusterEndpoint }}"`.
-Do not invent variables (`$sys.id` etc.). The authoritative list is one command
+Do not invent variables. `$sys.id` is real: it is the general instance id, resolves in
+Terraform resources and in custom workflows. `$sys.instanceId` resolves only in custom
+workflows; in a Terraform resource argument it fails the build with
+`missing terraform file references: ["$.instanceId"]`. The authoritative list is one command
 away — run it whenever you need a path that is not in the table above:
 
 ```bash
