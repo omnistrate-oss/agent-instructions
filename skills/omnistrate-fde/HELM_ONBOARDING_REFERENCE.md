@@ -1511,10 +1511,18 @@ Downstream tasks can consume:
 
 Prepare receives mutation context under `$sys.prepare`, including `operation`,
 `requestVerb`, `attemptId`, `changedKeys`, `currentParameters`, and
-`proposedParameters`. Finalize receives `$sys.finalize.prepareOutputs` plus
-`prepareStarted`, `prepareSucceeded`, `mutationStarted`, `mutationSucceeded`,
-`failurePhase`, `operation`, `requestVerb`, and `attemptId`. Password and Secret
+`proposedParameters`. Finalize receives `$sys.finalize.prepareOutputs`,
+`$sys.finalize.prepareStarted`, `$sys.finalize.prepareSucceeded`,
+`$sys.finalize.mutationStarted`, `$sys.finalize.mutationSucceeded`,
+`$sys.finalize.failurePhase`, `$sys.finalize.operation`,
+`$sys.finalize.requestVerb`, and `$sys.finalize.attemptId`. Password and Secret
 inputs are omitted from current/proposed parameter snapshots.
+
+When Finalize executes, `prepareStarted` is always `true`; Finalize is not
+invoked if Prepare did not start. A successful mutation reports all four state
+booleans as `true`. A Prepare failure reports `true, false, false, false`. A
+primary mutation failure after successful Prepare reports `true, true, true,
+false`, with `failurePhase: mutation`.
 
 Prepare outputs are run-scoped and available only to Finalize. They are not
 deployment outputs. Do not assume every declared output exists: Finalize runs
