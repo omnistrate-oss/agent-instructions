@@ -519,7 +519,7 @@ redaction and truncation metadata identifies diagnostics that were altered.
 | Verb | Trigger | Extra context variables | Typical shape |
 |---|---|---|---|
 | `prepare` | automatically before create/modify mutations | `$sys.prepare.operation`, `.requestVerb`, `.attemptId`, `.changedKeys`, `.currentParameters`, `.proposedParameters` | quota preflight or temporary safety changes before the primary mutation |
-| `finalize` | after Prepare starts, including Prepare/mutation failure | `$sys.finalize.prepareOutputs`, `.prepareStarted`, `.prepareSucceeded`, `.mutationStarted`, `.mutationSucceeded`, `.failurePhase`, `.operation` | restore temporary state or perform cleanup; optional, but requires Prepare |
+| `finalize` | after Prepare starts, including Prepare/mutation failure | `$sys.finalize.prepareOutputs`, `$sys.finalize.prepareStarted`, `$sys.finalize.prepareSucceeded`, `$sys.finalize.mutationStarted`, `$sys.finalize.mutationSucceeded`, `$sys.finalize.failurePhase`, `$sys.finalize.operation` | restore temporary state or perform cleanup; optional, but requires Prepare |
 | `create` | instance create | — | secrets → apply CR (successCondition = ready) |
 | `modify` | instance modify | — | re-apply CR with new `$var` values; same `metadata.name` |
 | `start` | instance start | — | `action: patch` — undo the quiesce (e.g. CNPG `cnpg.io/hibernation: "off"`) |
@@ -550,6 +550,13 @@ parameter snapshots. Because Finalize can run after a partial Prepare failure,
 do not unconditionally dereference an output that may not exist. Use a stable
 Plan parameter for required restoration state, persist dynamically discovered
 state independently, or make cleanup tolerate the missing value.
+
+When Finalize executes, `$sys.finalize.prepareStarted` is always `true`;
+Finalize is not invoked if Prepare did not start. A successful mutation reports
+`prepareStarted`, `prepareSucceeded`, `mutationStarted`, and
+`mutationSucceeded` as `true`. A Prepare failure reports `true, false, false,
+false`. A primary mutation failure after successful Prepare reports `true,
+true, true, false`, with `$sys.finalize.failurePhase` set to `mutation`.
 
 For a temporary PodDisruptionBudget, select labels the operator actually puts
 on its pods—for example, `cnpg.io/cluster: "{{ $sys.instanceId }}"` for
