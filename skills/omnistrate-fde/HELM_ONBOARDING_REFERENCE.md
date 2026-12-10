@@ -1446,22 +1446,34 @@ is `helm upgrade` with no explicit values flag — chart defaults for unchanged 
 
 ---
 
-## Workflow templates, custom workflows, and Validation
+## Workflow templates, custom workflows, and mutation hooks
 
 A Helm-backed Resource can define `customWorkflows` and the
-`systemWorkflows.validation` system workflow next to `helmChartConfiguration`.
-These workflows supplement the normal Helm install, upgrade, and uninstall
-lifecycle; they do not replace it.
+`systemWorkflows.prepare`, `systemWorkflows.finalize`, and
+`systemWorkflows.validation` system workflows next to
+`helmChartConfiguration`. These workflows supplement the normal Helm install,
+upgrade, and uninstall lifecycle; they do not replace it.
 
 - **Custom workflows** are provider-defined actions invoked explicitly from the
   UI, API, or CLI.
+- **Prepare** runs automatically before create and modify mutations. A failure
+  blocks the Helm install or upgrade.
+- **Finalize** is optional, requires Prepare, and runs after Prepare starts,
+  including when Prepare or the Helm mutation fails. Prepare can be configured
+  without Finalize.
 - **Validation** is an internal system workflow invoked automatically after a
-  successful create, modify, or restore deployment step. A failed Validation
-  workflow fails the parent lifecycle operation. Omnistrate does not
-  automatically roll back the Helm release.
+  successful create, modify, or restore deployment step. For mutations with
+  hooks, it runs only after Prepare, Helm, and Finalize succeed. A failed
+  Validation workflow fails the parent lifecycle operation. Omnistrate does
+  not automatically roll back the Helm release.
 - Patch, parameter-update, and version-upgrade mutations that use the update
-  lifecycle are exposed to Validation as `MODIFY` through
-  `$sys.validation.operation`. The other values are `CREATE` and `RESTORE`.
+  lifecycle are exposed to the hooks as `MODIFY`. Validation also receives
+  `MODIFY` through `$sys.validation.operation`; its other values are `CREATE`
+  and `RESTORE`.
+
+Mutation ordering is Prepare → Helm install/upgrade → Finalize → Validation.
+Prepare and Finalize diagnostics appear under the **Prepare** and **Finalize**
+workflow groups.
 
 ### Supported workflow-template subset
 
@@ -1494,6 +1506,38 @@ Downstream tasks can consume:
   response body.
 - `{{tasks.<task>.outputs.parameters.<name>}}` — a named ContainerSet file
   output.
+
+### Prepare and Finalize mutation hooks
+
+Prepare receives mutation context under `$sys.prepare`, including `operation`,
+`requestVerb`, `attemptId`, `changedKeys`, `currentParameters`, and
+`proposedParameters`. Finalize receives `$sys.finalize.prepareOutputs` plus
+`prepareStarted`, `prepareSucceeded`, `mutationStarted`, `mutationSucceeded`,
+`failurePhase`, `operation`, `requestVerb`, and `attemptId`. Password and Secret
+inputs are omitted from current/proposed parameter snapshots.
+
+Prepare outputs are run-scoped and available only to Finalize. They are not
+deployment outputs. Do not assume every declared output exists: Finalize runs
+when Prepare fails after starting. For restoration that must always run, prefer
+a stable `$var.*` Plan parameter, persist dynamically discovered state where
+Finalize can read it independently, or make cleanup tolerate an absent value.
+
+For a temporary PodDisruptionBudget change:
+
+- Select labels that the Helm chart actually places on workload pod templates.
+  `omnistrate.com/resource` is a managed-node placement label and is not a
+  guaranteed chart pod label.
+- Apply the temporary budget in Prepare and restore the stable baseline in
+  Finalize.
+- Keep CREATE safe: a PDB may be created before matching pods exist, but its
+  selector must match the pods once Helm creates them.
+
+Cloud quota preflight checks should use
+`$sys.deploymentCell.cloudProviderName`,
+`$sys.deploymentCell.cloudProviderAccountID`, and
+`$sys.deploymentCell.region`. Dispatch provider-specific logic for AWS account
+quotas, GCP project quotas, and Azure subscription quotas, and fail Prepare with
+a nonzero exit when the proposed capacity exceeds quota.
 
 ### ContainerSet templates
 

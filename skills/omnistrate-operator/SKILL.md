@@ -1,6 +1,6 @@
 ---
 name: omnistrate-operator
-description: Use when onboarding a Kubernetes operator-based service (CRDs + controller, e.g. CloudNativePG, Strimzi, KubeAI, ECK) onto the Omnistrate platform; when writing or reviewing an Omnistrate ServicePlanSpec with systemWorkflows, customWorkflows, ContainerSet or HTTP templates, or post-operation Validation; or when an operator/Helm+CR deployment must become a managed SaaS offering with create/modify/stop/backup/restore lifecycle. For Docker-Compose services use omnistrate-fde; for debugging failed instances use omnistrate-sre.
+description: Use when onboarding a Kubernetes operator-based service (CRDs + controller, e.g. CloudNativePG, Strimzi, KubeAI, ECK) onto the Omnistrate platform; when writing or reviewing an Omnistrate ServicePlanSpec with systemWorkflows, customWorkflows, pre/post-mutation Prepare and Finalize hooks, ContainerSet or HTTP templates, or post-operation Validation; or when an operator/Helm+CR deployment must become a managed SaaS offering with create/modify/stop/backup/restore lifecycle. For Docker-Compose services use omnistrate-fde; for debugging failed instances use omnistrate-sre.
 ---
 
 # Onboarding Kubernetes Operators to Omnistrate
@@ -75,8 +75,8 @@ one level too high — this is the single most common structural mistake here.
 **`docs system-parameters` does NOT cover workflow-context variables.** Its root
 has only `backup`, `compute`, `deployment`, `deploymentCell`, `id`, `network`,
 `storage`, `tenant`, `deterministicSeedValue`. `$sys.namespace`, `$sys.instanceId`,
-`$sys.restore.*`, `$sys.sourceInstanceId`, `$sys.targetInstanceId`, and
-`$sys.validation.operation` are **real but
+`$sys.restore.*`, `$sys.sourceInstanceId`, `$sys.targetInstanceId`,
+`$sys.prepare.*`, `$sys.finalize.*`, and `$sys.validation.operation` are **real but
 absent from it** — they are used throughout the platform's own operator examples.
 Never remove one because `system-parameters` omits it. For those, use
 `omctl docs search "Backup and Restore Workflow Context" --limit 15`.
@@ -283,12 +283,18 @@ then deploy instances with `--customer-account-id`).
     platform in manifest` — verify the operator's CRD actually forwards a
     placement field BEFORE onboarding (some operators have none; that's a
     vendor gap, see reference §8).
-12. **Validation is a system workflow, not a custom workflow.** Put automatic
+12. **Prepare and Finalize wrap mutations.** Put preflight checks or temporary
+    state changes under `systemWorkflows.prepare`; use optional
+    `systemWorkflows.finalize` for cleanup. Finalize requires Prepare, while
+    Prepare can stand alone. Finalize runs after Prepare starts even when
+    Prepare or the mutation fails, so required cleanup must not assume every
+    Prepare output exists.
+13. **Validation is a system workflow, not a custom workflow.** Put automatic
     post-operation checks under `systemWorkflows.validation`; explicit
     provider/customer actions remain under `customWorkflows`. Validation failure
     fails the parent create, modify, or restore operation and does not roll back
     already-deployed resources.
-13. **Advanced templates use the supported named subset only.** A template must
+14. **Advanced templates use the supported named subset only.** A template must
     define exactly one of `dag`, `resource`, `containerSet`, or `http`. Plain
     Argo `container` templates and inline DAG task templates are unsupported;
     use a one-container ContainerSet and a named `template` reference.
@@ -305,6 +311,8 @@ then deploy instances with `--customer-account-id`).
 | "The operator's pods will schedule fine by default" | Omnistrate places only containers it creates. Pin operator-created pods to the managed node group via CR affinity (reference §8). |
 | "I'll install the operator via helmChartDependencies" | Deprecated. Cluster-scoped → cell amenity; namespace-scoped → hybrid (amenity CRDs + sibling service). |
 | "I'll put post-create verification in a custom workflow." | Custom workflows run only when explicitly invoked. Put automatic checks under `systemWorkflows.validation`; use `$sys.validation.operation` to distinguish `CREATE`, `MODIFY`, and `RESTORE`. |
+| "Finalize can always restore from `$sys.finalize.prepareOutputs`." | Finalize also runs after a started Prepare fails. Use a stable Plan parameter, independently persisted state, or cleanup logic that tolerates a missing output. |
+| "I'll select operator pods with `omnistrate.com/resource`." | Use labels the operator actually puts on its pods, such as `cnpg.io/cluster` for CloudNativePG. The resource label is used for managed-node placement and is not a generic workload-pod label. |
 | "A plain Argo `container` or inline task template should work." | It is outside the supported subset. Use named `dag`, `resource`, `containerSet`, or `http` templates; use a one-container ContainerSet for a single process. |
 | "This ctl flag probably exists" | Verify with `--help` before using it; verify spec fields with `omctl docs json-schema service-plan`. |
 | "I know the plan-spec section name for systemWorkflows" | There isn't one. Read `$defs.SystemWorkflowsConfiguration` out of `omctl docs json-schema service-plan`. |
@@ -338,6 +346,10 @@ Public sources to verify against:
 - Every declared lifecycle verb exercised at least once against a live
   instance (modify, stop→start, delete leaves nothing orphaned in the
   namespace)
+- If Prepare/Finalize are defined, exercise CREATE and MODIFY, verify the
+  primary mutation still runs between them, confirm temporary state is restored
+  on success and failure paths, and verify diagnostics use the **Prepare** and
+  **Finalize** workflow groups.
 - If `systemWorkflows.validation` is defined, exercise it through create and
   modify (and restore when supported), confirm failures fail the parent
   operation, and verify the workflow UI groups its tasks under **Validation**.
