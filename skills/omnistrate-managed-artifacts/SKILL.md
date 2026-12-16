@@ -45,10 +45,11 @@ backend availability as unverified when the requested inspection cannot confirm 
 | Cell configuration and lifecycle/workflow results | Why a cell has or has not applied the selection |
 
 `READY` is registry readiness, not installed state. `effectiveBundleVersion` is
-template selection, not the version running in a cell; use the cell's
-`current_managed_artifact_version` for that. Automatic runtime selection
-can lag the newest published release while the relevant private copy is
-unready. Do not turn a release pin into an unrequested upgrade or rollback.
+the release host clusters restart onto under the template, not the version
+running in a cell; use the cell's `current_managed_artifact_version` for that.
+An unpinned template can lag the newest published release while the relevant
+private copy is unready. Do not turn a release pin into an unrequested upgrade or
+rollback.
 
 ## Inspect releases and registry records
 
@@ -99,14 +100,25 @@ omnistrate-ctl managed-artifact policy describe \
   --environment-type global --cloud-provider aws --output json
 ```
 
-`autoUpgrade=true` means no stored pin. `preferredBundleVersion` is the stored
-pin; `effectiveBundleVersion` is the newest published release whose private sync
-is `READY` on every eligible provisioner in the organization, and is absent if no
-such release exists. A stored pin that is not `READY` is reported without
-`preferredBundleVersion` or `effectiveBundleVersion`. Pinning additionally
-requires the selected cloud's managed-consumption access; CTL forwards supported
-clouds and the API enforces access. Clearing a pin remains possible after pinning
-access is revoked.
+`autoUpgrade=true` means no stored pin and no manual sync. `effectiveBundleVersion`
+is the release host clusters restart onto:
+
+- Pinned: the stored pin, even if it is no longer `READY`
+  (`usesPublicArtifacts=false`).
+- Unpinned: the newest release whose private sync is `READY` on every eligible
+  provisioner in the organization. If none is `READY`, the newest published
+  release, pulled from Omnistrate's public managed-artifact repositories
+  (`usesPublicArtifacts=true`); it is absent only if nothing is published.
+
+`preferredBundleVersion` in the response is deprecated and omitted from CLI
+output; the API still sets it to the pin while a release is pinned. A template
+with `manualSync=true` reports `autoUpgrade=false` even while unpinned, so
+`autoUpgrade=false` alone does not prove a pin. These values are for the
+organization, not one cell: a pinned cell whose own private sync is not `READY`
+waits for it instead of restarting, and one whose copy was denied pulls the pin
+from public references. Pinning additionally requires the selected cloud's
+managed-consumption access; CTL forwards supported clouds and the API enforces
+access. Clearing a pin remains possible after pinning access is revoked.
 
 Only after the user confirms the exact template and policy change:
 
@@ -120,14 +132,27 @@ omnistrate-ctl managed-artifact policy update \
 omnistrate-ctl managed-artifact policy update \
   --environment-type <environment-type> --cloud-provider <cloud-provider> \
   --auto-upgrade=true --output json
+
+# Make new private syncs for this template MANUAL (customer-populated).
+omnistrate-ctl managed-artifact policy update \
+  --environment-type <environment-type> --cloud-provider <cloud-provider> \
+  --auto-upgrade=false --manual-sync=true --output json
 ```
 
 The `--auto-upgrade` flag must be explicit. Do not combine `true` with a preferred
-release. With `false`, omitting the preferred version retains an existing `READY`
-pin or freezes the newest `READY` release; freezing fails if none exists.
-Enabling auto-upgrade can enqueue private synchronization of the newest published
-release, but the effective release changes only after that copy is `READY`. An
-update does not apply changes to installed cells. Re-describe the policy afterward.
+release or with `--manual-sync=true`. While manual sync is stored, `true` is
+rejected unless the same command passes `--manual-sync=false`, which is a
+separate change to confirm. Omitting `--manual-sync` keeps the stored value. With
+`false`, omitting the preferred version keeps the stored pin (which must still be
+`READY`) or pins the newest `READY` release. If none is `READY`, the update fails,
+except with manual sync: the template then stays unpinned and uses the newest
+published release from public references until a copied release is `READY`.
+`--manual-sync` affects syncs claimed or created after the update; existing
+`MANUAL` records stay `MANUAL` until copied and verified, or reconciled. Enabling auto-upgrade
+can enqueue private synchronization of the newest published release; while an
+older release is `READY`, `effectiveBundleVersion` moves only once the new copy is
+`READY`. An update does not apply changes to installed cells. Re-describe the
+policy afterward.
 
 ## Private managed-artifact consumption
 
@@ -154,11 +179,13 @@ release and its private sync are `READY`.
 - Completed/failed counts describe artifact results; the remainder is not
   necessarily in progress. A failed record can contain successful artifacts.
 - A recognized private-ECR permission denial makes the record `SKIPPED` when the
-  target is no longer an eligible provisioner, `MANUAL` when the account's applied
-  `EnablePrivateArtifactPublication` setting is disabled or unrecorded, and
-  `FAILED` otherwise. `MANUAL` is never retried automatically, and enabling the
-  setting alone does not start a copy. Neither `SKIPPED` nor `MANUAL` proves that
-  private ECR works.
+  target is no longer an eligible provisioner, `MANUAL` when the target's template
+  requests manual sync, and `FAILED` otherwise, whatever the account setting. The
+  target's template is its environment's when per-environment host clusters are
+  enabled, otherwise GLOBAL, for the target's cloud. An account that disables
+  automatic publication makes a non-manual record `FAILED` when it is claimed.
+  `MANUAL` is never retried automatically, and changing either setting alone does
+  not start a copy. Neither `SKIPPED` nor `MANUAL` proves that private ECR works.
 - Inspect sanitized `failureCategory`/`failureMessage`, artifact results, and
   source/destination references and digests. Use the record status for readiness
   rather than treating a completion count or timestamp as proof.
@@ -173,7 +200,8 @@ release and its private sync are `READY`.
   `omnistrate-ctl deployment-cell describe <cell-id> -o json` reports
   `current_managed_artifact_version` (release serving the cell; pending/failed
   updates keep the previous value, permission fallback reports its resolved
-  release) and `effective_managed_artifact_version` (template selection).
+  release) and `effective_managed_artifact_version` (the release this cell
+  resolves from its template, possibly not yet applied).
   Template sync/apply operations are separate live changes needing confirmation.
 
 AWS provider onboarding uses `EnableArtifactECRPull` for private chart/image reads,
@@ -184,14 +212,21 @@ onboarding-stack update.
 
 ## Automatic or manual private publication
 
-The account governance control `privateArtifactPublicationEnabled` decides who
-copies managed artifacts into a SaaS Provider AWS account's private ECR. It applies
-only to AWS accounts that are not BYOA. Enabled (default for new accounts): new
-records are `PENDING` and Omnistrate copies them. Disabled: new records are
-`MANUAL` and the provider copies, optionally vetting and signing first.
+Two settings decide who copies managed artifacts into a SaaS Provider AWS
+account's private ECR:
 
-Change it only when the user explicitly requests it for an exact account, and
-confirm immediately before running:
+- The template's `manualSync` (`policy update --manual-sync`, above) is the only
+  setting that makes records `MANUAL`: Omnistrate does not copy, and the provider
+  copies from the manual copy plan, optionally vetting and signing first.
+- The account governance control `privateArtifactPublicationEnabled` applies only
+  to AWS accounts that are not BYOA. Enabled (default for new accounts, and
+  assumed for older accounts with no recorded value): new records are `PENDING`
+  and Omnistrate copies them. Disabled while the template does not request manual
+  sync: the record ends `FAILED` with an authorization reason, and eligible cells
+  fall back to public references as for a denied copy.
+
+Change the account setting only when the user explicitly requests it for an exact
+account, and confirm immediately before running:
 
 ```bash
 omnistrate-ctl account update <account-name-or-id> --private-artifact-push-enabled=false
@@ -205,8 +240,10 @@ omnistrate-ctl account update <account-name-or-id> --private-artifact-push-enabl
   separate IAM change needing its own approval.
 - The command waits and prints the next step; `--skip-wait` returns immediately.
   Confirm the applied value with `omnistrate-ctl account describe <account>`.
-- Changing the setting does not retry existing records. `MANUAL` records stay
-  `MANUAL` after enabling; each needs an explicitly requested `sync reconcile`.
+- Changing the setting does not retry existing records. After enabling, each
+  `FAILED` record needs an explicitly requested `sync reconcile`. `MANUAL` records
+  stay `MANUAL` until the provider copies and verifies them, or until the template
+  stops requesting manual sync and each is reconciled.
 
 ## Act on one private sync
 
@@ -215,11 +252,12 @@ Run these only when the user explicitly requests the action for an exact
 and its exact bundle version; none retries other records or releases.
 
 ```bash
-# MANUAL only: copy by digest into the destination account, then verify.
+# MANUAL, or FAILED with a manualCopyPlan: copy by digest into the
+# destination account, then verify.
 omnistrate-ctl managed-artifact sync copy --id <sync-id> \
   --aws-profile <destination-account-profile>
 
-# MANUAL only: verify a customer-populated destination; never copies.
+# MANUAL or FAILED: verify a customer-populated destination; never copies.
 omnistrate-ctl managed-artifact sync refresh-status --id <sync-id>
 
 # MANUAL, FAILED, SKIPPED, or READY: request one platform copy and verification.
@@ -230,8 +268,8 @@ omnistrate-ctl managed-artifact sync reconcile --id <sync-id>
   the CLI's AWS credentials, so the MCP server does not expose it. Never
   substitute another tool for it; ask the user to run it locally if the CLI is
   unavailable. `refresh-status` and `reconcile` have MCP equivalents.
-- `sync copy` reads `manualCopyPlan` from `sync describe` and refuses non-`MANUAL`
-  records. It needs a destination AWS profile that can describe, create, push to,
+- `sync copy` reads `manualCopyPlan` from `sync describe` and refuses records
+  that are not `MANUAL` or `FAILED`, or that have no plan. It needs a destination AWS profile that can describe, create, push to,
   and untag ECR repositories, plus local Docker credentials for private sources.
   Never alter the plan's prefix, relative path, version, or digest. It does not
   manage repository policies; other consumer accounts need separate pull grants.
@@ -252,7 +290,7 @@ omnistrate-ctl managed-artifact sync reconcile --id <sync-id>
   credential variables, so it authenticates as the same identity as the copy;
   hooks should use the default credential chain rather than select another
   profile. Hook output goes to stderr. Exit `0` accepts; non-zero stops before any final tag is published,
-  leaves staging tags for inspection, and keeps the record `MANUAL`. Hooks must
+  leaves staging tags for inspection, and leaves the record's status unchanged. Hooks must
   act on `<destinationRef without :tag>@<destinationDigest>`, not the staging
   tag, and be safe to repeat. Use the `artifactKey` prefix (`container-image/`
   or `helm-chart/`) to choose image-only checks. The vetting and signing tools
@@ -262,11 +300,13 @@ omnistrate-ctl managed-artifact sync reconcile --id <sync-id>
   staging tags and run the hooks again. The standalone `omnistrate-artifact-sync`
   runner (`--plan <sync describe JSON>`) does the same without calling the API;
   follow it with `refresh-status`.
-- `refresh-status` promotes `MANUAL` to `READY` only when every artifact's version
-  tag resolves to the release digest; otherwise the record stays `MANUAL` with
-  per-artifact results. It does not verify cross-account repository policies.
-- `reconcile` requires that automatic private publication is not disabled and
-  that the target remains eligible. `MANUAL`, `FAILED`, and `SKIPPED` move to
+- `refresh-status` promotes `MANUAL` or `FAILED` to `READY` only when every
+  artifact's version tag resolves to the release digest; otherwise the record keeps
+  its status (a `FAILED` one also keeps its recorded failure) with per-artifact
+  results. It does not verify cross-account repository policies.
+- `reconcile` requires that the target's account does not disable automatic
+  private publication, that its template does not request manual sync, and that
+  the target remains eligible. `MANUAL`, `FAILED`, and `SKIPPED` move to
   `IN_PROGRESS`, become `READY` on success, and restore their previous status
   and artifact results on failure. `READY` stays `READY`: success refreshes its
   results and failure leaves it unchanged. `IN_PROGRESS` and an active `READY`
