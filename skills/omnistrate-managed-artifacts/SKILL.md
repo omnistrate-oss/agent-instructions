@@ -17,13 +17,17 @@ source artifacts.
   inspect another organization, account, or live cluster.
 - Check local command availability with `omnistrate-ctl managed-artifact --help`.
   Help needs no login. Check `sync list --help` for `--destination-account-id`
-  before using the optional account filter.
+  before using the optional account filter, and `policy update --help` for
+  `--manual-sync`: manual sync and the `manualSync`/`usesPublicArtifacts`
+  describe fields need CTL v1.11.31 or later, while the latest stable release
+  may be older.
 - Release/policy commands and private sync inspection require private managed
   artifact access. CLI availability does not prove backend routes or feature
   access.
-- Root, Admin, Service Operator, Service Editor, and Service Reader can inspect;
-  policy updates and `sync copy`, `sync refresh-status`, or `sync reconcile`
-  require Root, Admin, Service Operator, or Service Editor.
+- Root, Admin, Editor, Reader, and Service Operator can inspect; policy updates
+  and `sync copy`, `sync refresh-status`, or `sync reconcile` require Root,
+  Admin, Editor, or Service Operator. Service Editor and Service Reader are
+  denied both.
 - Default to inspection. Ask for exact scope and action-time confirmation before
   a policy update, sync copy/refresh-status/reconcile, account private-publication
   setting change, IAM/CloudFormation change, or live rollout. A request to inspect readiness does not
@@ -83,6 +87,10 @@ omnistrate-ctl managed-artifact sync describe --id <sync-id> --output json
   Pass `nextPageToken` unchanged with `--next-page-token` and the same organization,
   account, release, status, target, and RFC3339 time filters. Discard it
   when scope changes. Mutable sync pages are not an atomic snapshot or total.
+- `--released-after`/`--updated-after` include the boundary and
+  `--released-before`/`--updated-before` exclude it (service-orchestration#8019).
+  A backend without that change also excludes the after boundary, so stay off
+  the exact boundary when the deployed version is unverified.
 - An empty list does not prove older-backend support for the account filter.
   A missing record, forbidden access, and a successful empty result differ.
 
@@ -155,6 +163,13 @@ older release is `READY`, `effectiveBundleVersion` moves only once the new copy 
 policy afterward.
 
 ## Private managed-artifact consumption
+
+Only cells linked to the provider's AWS provisioner consume private copies: BYOA
+and BYOC cells on any cloud, and BYOC On-Premises cells, while private managed
+artifacts are enabled for the organization. Hosted cells and cells on a
+provisioner in another cloud use public references to the selected release, so
+private sync status does not change what they pull. `deployment-cell describe`
+reports the cell's `model_type`.
 
 For private managed consumption, provider-minted pull credentials are the
 authorization source. A customer-account repository/IAM grant is a best-effort
@@ -298,8 +313,9 @@ omnistrate-ctl managed-artifact sync reconcile --id <sync-id>
 - Re-running `sync copy` is safe: artifacts whose version tag already resolves to
   the planned digest are skipped with their hooks; the rest reuse matching
   staging tags and run the hooks again. The standalone `omnistrate-artifact-sync`
-  runner (`--plan <sync describe JSON>`) does the same without calling the API;
-  follow it with `refresh-status`.
+  runner (`--plan <sync describe JSON>`, built from the omnistrate-ctl
+  repository with `go build ./cmd/omnistrate-artifact-sync`) does the same
+  without calling the API; follow it with `refresh-status`.
 - `refresh-status` promotes `MANUAL` or `FAILED` to `READY` only when every
   artifact's version tag resolves to the release digest; otherwise the record keeps
   its status (a `FAILED` one also keeps its recorded failure) with per-artifact
