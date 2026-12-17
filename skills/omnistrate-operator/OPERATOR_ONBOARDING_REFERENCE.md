@@ -518,6 +518,8 @@ redaction and truncation metadata identifies diagnostics that were altered.
 
 | Verb | Trigger | Extra context variables | Typical shape |
 |---|---|---|---|
+| `prepare` | automatically before create/modify mutations | `$sys.prepare.operation`, `.requestVerb`, `.attemptId`, `.changedKeys`, `.currentParameters`, `.proposedParameters` | quota preflight or temporary safety changes before the primary mutation |
+| `finalize` | after Prepare starts, including Prepare/mutation failure | `$sys.finalize.prepareOutputs`, `$sys.finalize.prepareStarted`, `$sys.finalize.prepareSucceeded`, `$sys.finalize.mutationStarted`, `$sys.finalize.mutationSucceeded`, `$sys.finalize.failurePhase`, `$sys.finalize.operation` | restore temporary state or perform cleanup; optional, but requires Prepare |
 | `create` | instance create | — | secrets → apply CR (successCondition = ready) |
 | `modify` | instance modify | — | re-apply CR with new `$var` values; same `metadata.name` |
 | `start` | instance start | — | `action: patch` — undo the quiesce (e.g. CNPG `cnpg.io/hibernation: "off"`) |
@@ -532,6 +534,40 @@ redaction and truncation metadata identifies diagnostics that were altered.
 `addCapacity`/`removeCapacity` verbs also exist (patch the CR's instance
 count) but are intentionally not covered here yet — scale via `modify` with a
 replica-count parameter instead.
+
+### Prepare and Finalize mutation hooks
+
+Prepare runs before the primary create or modify workflow. A Prepare failure
+blocks the primary mutation. Finalize runs after Prepare starts even when
+Prepare or the primary mutation fails; a Finalize failure fails the parent
+operation. Validation runs only after Prepare, the mutation, and Finalize
+succeed. Prepare can be configured alone, but Finalize cannot be configured
+without Prepare.
+
+Prepare outputs are scoped to the current mutation attempt and are passed only
+to Finalize. Password and Secret inputs are omitted from the current/proposed
+parameter snapshots. Because Finalize can run after a partial Prepare failure,
+do not unconditionally dereference an output that may not exist. Use a stable
+Plan parameter for required restoration state, persist dynamically discovered
+state independently, or make cleanup tolerate the missing value.
+
+When Finalize executes, `$sys.finalize.prepareStarted` is always `true`;
+Finalize is not invoked if Prepare did not start. A successful mutation reports
+`prepareStarted`, `prepareSucceeded`, `mutationStarted`, and
+`mutationSucceeded` as `true`. A Prepare failure reports `true, false, false,
+false`. A primary mutation failure after successful Prepare reports `true,
+true, true, false`, with `$sys.finalize.failurePhase` set to `mutation`.
+
+For a temporary PodDisruptionBudget, select labels the operator actually puts
+on its pods—for example, `cnpg.io/cluster: "{{ $sys.instanceId }}"` for
+CloudNativePG. Do not assume `omnistrate.com/resource` is a workload-pod label;
+it is used for managed-node placement. Apply the temporary value in Prepare and
+restore the stable baseline in Finalize.
+
+For cloud quota checks, use `$sys.deploymentCell.cloudProviderName`,
+`$sys.deploymentCell.cloudProviderAccountID`, and
+`$sys.deploymentCell.region`; dispatch to AWS account, GCP project, or Azure
+subscription quota logic and fail Prepare when proposed capacity exceeds quota.
 
 ### Validation system workflow
 
@@ -832,6 +868,8 @@ manifest: |
 | `$sys.snapshot.id`, `$sys.snapshot.time` | backup/deleteBackup context |
 | `$sys.restore.snapshotId/.snapshotTime/.metadata.<k>` | restore context |
 | `$sys.sourceInstanceId`, `$sys.targetInstanceId` | restore source/target |
+| `$sys.prepare.*` | pre-mutation context: operation, request verb, attempt ID, changed keys, and filtered current/proposed parameters |
+| `$sys.finalize.*` | Prepare outputs and Prepare/mutation success or failure state for cleanup |
 | `$sys.validation.operation` | Validation trigger: `CREATE`, `MODIFY`, or `RESTORE`; patch/update/upgrade mutations use `MODIFY` |
 | `$func.base64encode(x)` | e.g. secret `data:` values |
 
@@ -846,8 +884,8 @@ omctl docs system-parameters -o json          # full $sys.* schema
 > **`docs system-parameters` does not cover workflow-context variables.** Its root
 > exposes only `backup`, `compute`, `deployment`, `deploymentCell`, `id`, `network`,
 > `storage`, `tenant`, `deterministicSeedValue`. `$sys.namespace`, `$sys.instanceId`,
-> `$sys.restore.*`, `$sys.sourceInstanceId`, `$sys.targetInstanceId`, and
-> `$sys.validation.operation` are **real but
+> `$sys.restore.*`, `$sys.sourceInstanceId`, `$sys.targetInstanceId`,
+> `$sys.prepare.*`, `$sys.finalize.*`, and `$sys.validation.operation` are **real but
 > absent from it**. Never drop a `$sys.*` path just because this command omits it —
 > confirm with `omctl docs search "workflow context system parameters" --limit 15`.
 
