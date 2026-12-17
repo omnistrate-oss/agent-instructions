@@ -594,13 +594,16 @@ instructions rather than a remembered registry or tag:
 | Signed installer enabled, private managed artifacts not enabled | Signed download; public chart and image |
 | Signed installer and private managed artifacts enabled | Signed download; chart and images from the provider's private ECR with minted pull credentials |
 
-The private form uses the `byoc-onprem` release selection and needs a `READY`
-private sync on the selected provider AWS provisioner. If no `READY` private
-release is selected, or the provisioner permanently fails to mint registry
-credentials, the kit falls back to public artifacts instead of failing;
-transient minting errors fail generation and can be retried. Organization access,
-provider private publication permissions, and registry readiness are separate
-prerequisites.
+The private form uses the `byoc-onprem` release selection for the cell's
+environment (GLOBAL when the cell has none) and needs a `READY` private sync on
+the selected provider AWS provisioner. If no `READY` private release is selected,
+or registry credentials cannot be minted, the private kit download fails; it does
+not fall back to public artifacts. Only the
+`$sys.deploymentCell.customerDeploymentCell.agent.*` values for plans that
+bootstrap their own cell fall back to public artifacts when no private release is
+selected or the mint workflow fails; transient minting errors fail there too and
+can be retried. Organization access, provider private publication permissions,
+and registry readiness are separate prerequisites.
 
 Private registry credentials are minted at download and are not renewed;
 re-download before reinstalling if they may have expired, and do not substitute
