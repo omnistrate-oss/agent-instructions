@@ -164,7 +164,7 @@ artifacts come from GHCR, or from the provider's public ECR when public
 managed-artifact sync is enabled; a private signed kit pulls the agent chart and
 image from the provider's private ECR registry instead. Private kits contain
 short-lived pull credentials; handle their files and account-bound signed
-download URLs as credential material.
+download URLs as credential material. See §Install kit forms.
 
 ### What lands in the customer's cluster automatically
 
@@ -584,35 +584,6 @@ The installer creates the dataplane-agent resources only. Amenities and product
 workloads are installed later, by your control plane, over the agent connection —
 see §What lands in the customer's cluster automatically.
 
-The kit takes one of three forms, so use the fresh kit's own chart
-reference/version, image values, Helm authentication, and image-pull Secret
-instructions rather than a remembered registry or tag:
-
-| Organization access | Kit |
-|---|---|
-| Signed installer not enabled | Legacy unsigned download; public chart and image |
-| Signed installer enabled, private managed artifacts not enabled | Signed download; public chart and image |
-| Signed installer and private managed artifacts enabled | Signed download; chart and images from the provider's private ECR with minted pull credentials |
-
-The private form uses the `byoc-onprem` release selection for the cell's
-environment (GLOBAL when the cell has none) and needs a `READY` private sync on
-the selected provider AWS provisioner. If no `READY` private release is selected,
-or registry credentials cannot be minted, the private kit download fails; it does
-not fall back to public artifacts. Only the
-`$sys.deploymentCell.customerDeploymentCell.agent.*` values for plans that
-bootstrap their own cell fall back to public artifacts when no private release is
-selected or the mint workflow fails; transient minting errors fail there too and
-can be retried. Organization access, provider private publication permissions,
-and registry readiness are separate prerequisites.
-
-Private registry credentials are minted at download and are not renewed;
-re-download before reinstalling if they may have expired, and do not substitute
-a registry/tag or report signed URLs/credentials. Installation creates or updates
-the agent image-pull Secret and needs separate authorization for the target
-cluster. To check whether the `byoc-onprem` release and its private sync are
-`READY` when a kit unexpectedly uses public artifacts, use the
-`omnistrate-managed-artifacts` skill.
-
 Poll until the account configuration reports `READY`. The status is at
 **`.summary.account_status`** — a top-level `.account_status` does not exist, and
 polling for it silently never matches:
@@ -626,6 +597,37 @@ States you will see: **`VERIFYING`** → **`READY`** (and later
 **`READY_TO_OFFBOARD`** during teardown — see §Offboarding). Expect roughly
 **5–10 minutes** from agent install to `READY`; the amenity stack takes a further
 ~4 minutes after that.
+
+### Install kit forms
+
+The kit takes one of three forms. Use the fresh kit's own chart reference and
+version, image values, Helm authentication, and image-pull Secret instructions
+rather than a remembered registry or tag:
+
+| Organization access | Kit |
+|---|---|
+| Signed installer not enabled | Legacy unsigned download; public chart and image |
+| Signed installer enabled, private managed artifacts not enabled | Signed download; public chart and image |
+| Signed installer and private managed artifacts enabled | Signed download; chart and images from the provider's private ECR with minted pull credentials |
+
+The private form uses the `byoc-onprem` release selection for the cell's
+environment (GLOBAL when the cell has none) and needs a `READY` private sync on
+the selected provider AWS provisioner. If no `READY` private release is selected,
+or registry credentials cannot be minted, the private kit download **fails**; it
+does not fall back to public artifacts. Only the
+`$sys.deploymentCell.customerDeploymentCell.agent.*` values for plans that
+bootstrap their own cell fall back to public artifacts when no private release is
+selected or the mint workflow fails; transient minting errors fail there too and
+can be retried. Organization access, provider private publication permissions,
+and registry readiness are separate prerequisites.
+
+Private registry credentials are minted **at download** and are **not renewed**.
+Re-download the kit before reinstalling if they may have expired. Never substitute
+another registry or tag, and never report signed URLs or credentials.
+Installation creates or updates the agent image-pull Secret and needs separate
+authorization for the target cluster. When a private kit download fails, use the
+`omnistrate-managed-artifacts` skill to check whether the `byoc-onprem` release
+and its private sync are `READY`.
 
 ### Handing the install to a real customer
 
