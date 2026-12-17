@@ -68,21 +68,6 @@ gh skill install omnistrate-oss/agent-instructions omnistrate-managed-artifacts
 
 This repository organizes agent capabilities into specialized skills:
 
-#### [**skills/omnistrate-managed-artifacts/**](./skills/omnistrate-managed-artifacts/) - Managed Artifact Releases
-
-- **SKILL.md** - Managed amenity release inspection, template release policies,
-  private ECR synchronization, automatic/manual private publication, single-sync
-  copy (with customer vet/sign hooks)/verify/reconcile actions.
-
-**Use when**: Inspecting managed releases or private registry delivery, or guiding an
-explicitly requested release-policy change or private sync copy, verification, or
-reconcile. Registry `READY` does not prove cell installation. Policy changes, sync
-actions, IAM updates, and rollouts require separate scope and confirmation.
-
-This skill does not publish product images, onboard custom artifacts, install the
-BYOC-K8s agent (see `omnistrate-fde` `BYOC_K8S_REFERENCE.md`), or upgrade an
-installed agent.
-
 #### [**skills/omnistrate-sa/**](./skills/omnistrate-sa/) - Solutions Architect
 
 Guide users through designing application architectures from scratch for SaaS deployment on Omnistrate, including deployment-model discovery (hosted/BYOC/BYOC-K8s/air-gapped).
@@ -134,6 +119,16 @@ Systematically debug failed Omnistrate deployments across all resource types and
 **Capabilities**: Instance status analysis, workflow event analysis, rendered-artifact debug (`instance debug`), pod-level investigation with kubectl via Omnistrate remote tunneling, and failure-pattern recognition across Compose / Helm / Terraform / Kustomize / Operator resources and hosted / BYOC / BYOC-K8s / air-gapped deployment models.
 
 **Use when**: Instance deployments showing FAILED or DEPLOYING status, probe failures, Helm/Terraform/operator errors, BYOC agent or connectivity issues.
+
+#### [**skills/omnistrate-managed-artifacts/**](./skills/omnistrate-managed-artifacts/) - Managed Artifact Releases
+
+Inspect Omnistrate-managed amenity releases, Base Amenities release policies, and private ECR synchronization, and guide explicitly requested policy changes and private sync actions.
+
+- **SKILL.md** - Release, policy, and private sync inspection; automatic/manual private publication; single-sync copy (with customer vet/sign hooks), verify, and reconcile
+
+**Capabilities**: Release and artifact inventory inspection, `autoUpgrade`/pin/manual sync policy semantics, private sync status interpretation, customer-run copies with vet/sign hooks, `refresh-status` and `reconcile`, and installed-release checks per deployment cell. Registry `READY` does not prove cell installation; policy changes, sync actions, IAM updates, and rollouts need separate scope and confirmation.
+
+**Use when**: Inspecting managed releases or private registry delivery, or guiding an explicitly requested release-policy change or private sync copy, verification, or reconcile. Not for product image publishing, custom artifact onboarding, BYOC-K8s agent installation (see `omnistrate-fde` `BYOC_K8S_REFERENCE.md`), or agent upgrades.
 
 ## Skill Decision Tree
 

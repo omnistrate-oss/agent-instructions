@@ -10,7 +10,24 @@ when the user asks for MCP; `sync copy` has no MCP tool. This workflow concerns 
 not a product's application images, custom amenities, or uploaded Helm/Terraform
 source artifacts.
 
-## Establish scope and availability
+## When to Use
+
+- Listing or describing published managed releases and their artifact inventory
+- Describing a Base Amenities release policy (`autoUpgrade`, pin, `manualSync`,
+  `effectiveBundleVersion`, `usesPublicArtifacts`)
+- Checking private ECR synchronization for a release, destination account, or
+  execution provisioner
+- Guiding an explicitly requested release-policy change, automatic/manual
+  private-publication change, or one sync copy (with vet/sign hooks), verify, or
+  reconcile
+
+**Not this skill:** the product's own images or private Helm charts →
+`omnistrate-fde` (`APPLICATION_PRIVATE_ECR_REFERENCE.md`,
+`HELM_ONBOARDING_REFERENCE.md`); BYOC-K8s install kits and agent installation →
+`omnistrate-fde` (`BYOC_K8S_REFERENCE.md`); failed or stuck instances →
+`omnistrate-sre`; upgrading an installed agent.
+
+## Establish Scope and Availability
 
 - Identify the intended Omnistrate API environment and SaaS Provider organization
   before authenticated inspection. Existing login state is not permission to
@@ -38,7 +55,7 @@ Merged source is not deployment evidence. Consult local help and, when needed,
 documentation. A missing guide is not proof the feature is unsupported; report
 backend availability as unverified when the requested inspection cannot confirm it.
 
-## Keep selection, delivery, and installation separate
+## Keep Selection, Delivery, and Installation Separate
 
 | Evidence | What it establishes |
 |---|---|
@@ -55,7 +72,7 @@ An unpinned template can lag the newest published release while the relevant
 private copy is unready. Do not turn a release pin into an unrequested upgrade or
 rollback.
 
-## Inspect releases and registry records
+## Inspect Releases and Registry Records
 
 Run only the commands needed for the requested scope:
 
@@ -94,7 +111,7 @@ omnistrate-ctl managed-artifact sync describe --id <sync-id> --output json
 - An empty list does not prove older-backend support for the account filter.
   A missing record, forbidden access, and a successful empty result differ.
 
-## Describe or change release policy
+## Describe or Change Release Policy
 
 Both scope flags are required. Use `--environment-type global` for the default
 GLOBAL template unless the user intends an enabled environment-specific template.
@@ -162,7 +179,7 @@ older release is `READY`, `effectiveBundleVersion` moves only once the new copy 
 `READY`. An update does not apply changes to installed cells. Re-describe the
 policy afterward.
 
-## Private managed-artifact consumption
+## Private Managed-Artifact Consumption
 
 Only cells linked to the provider's AWS provisioner consume private copies: BYOA
 and BYOC cells on any cloud, and BYOC On-Premises cells, while private managed
@@ -185,7 +202,7 @@ credentials) is out of scope here; use the `omnistrate-fde` skill's
 `BYOC_K8S_REFERENCE.md`. This skill only answers whether the `byoc-onprem`
 release and its private sync are `READY`.
 
-## Diagnose without changing delivery state
+## Diagnose Without Changing Delivery State
 
 - Record statuses: `PENDING`, `IN_PROGRESS`, `READY`, `FAILED`, `SKIPPED`,
   `MANUAL`. Per-artifact statuses: `PENDING`, `READY`, `FAILED`. Clients must
@@ -225,7 +242,7 @@ onboarding defaults these controls on; customer onboarding does not grant the
 provider-only policies. Existing accounts may need a separately approved
 onboarding-stack update.
 
-## Automatic or manual private publication
+## Automatic or Manual Private Publication
 
 Two settings decide who copies managed artifacts into a SaaS Provider AWS
 account's private ECR:
@@ -260,7 +277,7 @@ omnistrate-ctl account update <account-name-or-id> --private-artifact-push-enabl
   stay `MANUAL` until the provider copies and verifies them, or until the template
   stops requesting manual sync and each is reconciled.
 
-## Act on one private sync
+## Act on One Private Sync
 
 Run these only when the user explicitly requests the action for an exact
 `spabs-` record, and confirm immediately before running. Each acts on that record
