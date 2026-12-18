@@ -447,11 +447,23 @@ environment:
 ### Deployment Cell Parameters
 
 ```yaml
-$sys.deploymentCell.cloudProviderName        # aws, gcp, azure
+$sys.deploymentCell.cloudProviderName        # aws, gcp, azure, nebius
 $sys.deploymentCell.region                   # us-west-2, us-central1, etc.
 $sys.deploymentCell.cloudProviderAccountID   # Cloud account ID
 $sys.deploymentCell.oidcIssuerID             # For IRSA/Workload Identity
+$sys.deploymentCell.aws.managedWorkloadIdentities["<id>"].roleARN
+$sys.deploymentCell.gcp.managedWorkloadIdentities["<id>"].serviceAccountEmail
+$sys.deploymentCell.azure.managedWorkloadIdentities["<id>"].clientID
+$sys.deploymentCell.nebius.managedWorkloadIdentities["<id>"].serviceAccountID
 ```
+
+The `managedWorkloadIdentities` parameters resolve the managed workload
+identities that the deployment cell configuration defines in
+`managedIdentities`. Prefer them to static cloud keys in Secrets. On Nebius the
+identity is a Nebius IAM service account that bound Kubernetes service accounts
+reach through federated credentials, with no key. The Nebius Object Storage S3
+API still needs access keys for S3 clients, so a design that stores bucket data
+still plans for an access key.
 
 **Usage**:
 ```yaml
