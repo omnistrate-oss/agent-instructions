@@ -13,7 +13,7 @@ That is all the skills require. An Omnistrate MCP server is an optional add-on (
 
 ## Installing the Skills
 
-Each skill is a self-contained directory under `skills/<skill-name>/` (SKILL.md + reference files + assets) in the open [Agent Skills](https://agentskills.io) format. Install the ones you need — `omnistrate-fde`, `omnistrate-operator`, `omnistrate-sre`, `omnistrate-sa`.
+Each skill is a self-contained directory under `skills/<skill-name>/` (SKILL.md + optional references/assets) in the open [Agent Skills](https://agentskills.io) format. Install the ones you need — `omnistrate-fde`, `omnistrate-operator`, `omnistrate-sre`, `omnistrate-sa`, `omnistrate-managed-artifacts`.
 
 ### Cross-agent (one command)
 
@@ -34,7 +34,7 @@ Skills load from `~/.claude/skills/` (personal, all projects) or `.claude/skills
 ```bash
 git clone https://github.com/omnistrate-oss/agent-instructions /tmp/agent-instructions
 mkdir -p ~/.claude/skills
-for s in omnistrate-fde omnistrate-operator omnistrate-sre omnistrate-sa; do
+for s in omnistrate-fde omnistrate-operator omnistrate-sre omnistrate-sa omnistrate-managed-artifacts; do
   cp -r "/tmp/agent-instructions/skills/$s" ~/.claude/skills/
 done
 ```
@@ -46,7 +46,7 @@ Codex CLI supports the same SKILL.md format from `~/.agents/skills/` (personal) 
 ```bash
 git clone https://github.com/omnistrate-oss/agent-instructions /tmp/agent-instructions
 mkdir -p ~/.agents/skills
-for s in omnistrate-fde omnistrate-operator omnistrate-sre omnistrate-sa; do
+for s in omnistrate-fde omnistrate-operator omnistrate-sre omnistrate-sa omnistrate-managed-artifacts; do
   cp -r "/tmp/agent-instructions/skills/$s" ~/.agents/skills/
 done
 ```
@@ -60,6 +60,7 @@ gh skill install omnistrate-oss/agent-instructions omnistrate-fde
 gh skill install omnistrate-oss/agent-instructions omnistrate-operator
 gh skill install omnistrate-oss/agent-instructions omnistrate-sre
 gh skill install omnistrate-oss/agent-instructions omnistrate-sa
+gh skill install omnistrate-oss/agent-instructions omnistrate-managed-artifacts
 # add --scope user for personal scope; project installs land in .github/skills/
 ```
 
@@ -119,6 +120,16 @@ Systematically debug failed Omnistrate deployments across all resource types and
 
 **Use when**: Instance deployments showing FAILED or DEPLOYING status, probe failures, Helm/Terraform/operator errors, BYOC agent or connectivity issues.
 
+#### [**skills/omnistrate-managed-artifacts/**](./skills/omnistrate-managed-artifacts/) - Managed Artifact Releases
+
+Inspect Omnistrate-managed amenity releases, Base Amenities release policies, and private ECR synchronization, and guide explicitly requested policy changes and private sync actions.
+
+- **SKILL.md** - Release, policy, and private sync inspection; automatic/manual private publication; single-sync copy (with customer vet/sign hooks), verify, and reconcile
+
+**Capabilities**: Release and artifact inventory inspection, `autoUpgrade`/pin/manual sync policy semantics, private sync status interpretation, customer-run copies with vet/sign hooks, `refresh-status` and `reconcile`, and installed-release checks per deployment cell. Registry `READY` does not prove cell installation; policy changes, sync actions, IAM updates, and rollouts need separate scope and confirmation.
+
+**Use when**: Inspecting managed releases or private registry delivery, or guiding an explicitly requested release-policy change or private sync copy, verification, or reconcile. Not for product image publishing, custom artifact onboarding, BYOC-K8s agent installation (see `omnistrate-fde` `BYOC_K8S_REFERENCE.md`), or agent upgrades.
+
 ## Skill Decision Tree
 
 Use this table to pick the right skill for a request:
@@ -134,6 +145,7 @@ Use this table to pick the right skill for a request:
 | Mixed stack (e.g., Terraform infra + Helm app) | hosted / BYOC / BYOC-K8s / air-gapped | **omnistrate-fde** |
 | Kubernetes operator (CRDs + controller) | hosted / BYOC / BYOC-K8s | **omnistrate-operator** |
 | Instance showing FAILED / DEPLOYING / probe errors | hosted / BYOC / BYOC-K8s / air-gapped | **omnistrate-sre** |
+| Managed amenity releases, policy, or private ECR synchronization | hosted / BYOC / BYOC-K8s (connected) | **omnistrate-managed-artifacts** |
 
 **Deployment model quick-map** (all models available for all artifact types via the FDE skill; the air-gapped installer packages Helm chart(s), so non-Helm stacks must first be bundled into chart(s)):
 
