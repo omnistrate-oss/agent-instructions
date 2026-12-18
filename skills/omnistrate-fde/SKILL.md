@@ -278,6 +278,12 @@ day one, but still keep the parameter set minimal.*
 is added.
 - Compose: `omnistrate-ctl build --file <compose-file>`.
 - Helm/Terraform/Kustomize/mixed: `omnistrate-ctl build -f spec.yaml --spec-type ServicePlanSpec ...`.
+- **Check the build warnings.** When a ServicePlanSpec build releases the plan,
+  it renders every system and custom workflow and returns each problem that
+  would stop a run in a `warnings` list (`--output json`; text output prints
+  them to stderr). Fix every warning and rebuild until the list is empty. Add
+  `--strict` to fail the build on warnings, for example in CI. See "Build
+  warnings and `--strict`" in the repository guide.
 - **Pit-stop (required): review before deploying.** The build output prints
   links to the generated product — surface them from the actual output and
   STOP. Have the user review both sides: (a) the **service/plan page**
