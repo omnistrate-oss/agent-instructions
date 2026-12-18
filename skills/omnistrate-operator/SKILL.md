@@ -186,12 +186,17 @@ everything else. Single cloud provider.
 ```bash
 omnistrate-ctl build -f spec.yaml --spec-type ServicePlanSpec \
   --product-name "<name>" --environment Dev --environment-type Dev \
-  --release-as-preferred
+  --release-as-preferred --output json
 omnistrate-ctl instance create --service "<name>" --plan "<plan>" \
   --environment Dev --cloud-provider aws --region <region> \
   --resource <crResourceKey> --param '<json>' --output json
 omnistrate-ctl instance describe <instance-id> --output json
 ```
+Before you create an instance, read the `warnings` list of the build output.
+The build renders every workflow verb and reports each problem that would stop
+a run, with the verb, task, template and field. Fix every warning and rebuild
+until the list is empty. Add `--strict` to make the build fail on warnings
+instead (see "Build warnings and `--strict`" in the repository guide).
 Iterate build → deploy → fix; expect 2-3 cycles. For failures: `instance
 describe <id> --deployment-status`, then `workflow list` / `workflow events`
 for the failed step, then live CR/pod state via `deployment-cell
@@ -200,7 +205,7 @@ The `omnistrate-sre` skill, if installed, provides the full systematic
 debugging workflow.
 
 **Phase 3 — Add lifecycle verbs one at a time**, re-building and re-deploying
-after each: `modify` (re-apply CR with new `$var` values), `stop`/`start`
+after each, and clearing the build warnings of each new verb before you run it: `modify` (re-apply CR with new `$var` values), `stop`/`start`
 (operator-native quiesce via `action: patch`),
 `backup`/`restore`/`deleteBackup` (+ `capabilities.backupConfiguration`),
 `failover`, automatic `systemWorkflows.validation`, then provider-defined

@@ -35,6 +35,16 @@ All skills default to the `omnistrate-ctl` CLI (alias `omctl`) — install it an
 - **The compose schema accepts any `x-*` key** (`patternProperties: {"^x-": {}}`), so schema validation cannot catch a misspelled extension name. Only the `omctl docs compose-spec` tag list can.
 - **`docs search` wants prose phrases, not identifiers.** `docs search "api parameter types"` works; `docs search "instanceTypes cloudProvider apiParam required"` returns unrelated pages. Use `--limit 15` — the syntax-bearing sections often rank 8–12, below the prose overview pages.
 
+### Build warnings and `--strict`
+
+When `omnistrate-ctl build` releases a ServicePlanSpec plan, the platform renders every system and custom workflow of the plan with sample values and checks each one the way a workflow run does. This covers create, modify, delete, start, stop, backup, restore, deleteBackup, failover, validation and every custom verb. The build reports each problem that would stop a run as a build warning, and it still releases the plan.
+
+- Run the build with `-o json` and read the `warnings` list. The list is empty when the build found no problems. In text output the warnings go to stderr.
+- Each warning names the `resource_name`, `verb`, `task`, `template` and `field`, and has a `code`: `UNRESOLVED_REFERENCE`, `EXPRESSION_TEMPLATE`, `MISSING_TEMPLATE_INPUT`, `TASK_OUTPUT_REFERENCE`, `UNSUPPORTED_RESOURCE_FLAG` or `TEMPLATE_RENDER_ERROR`. The platform may add codes, so handle an unknown code as a warning too.
+- Treat every warning as a defect. Fix the spec and rebuild until the list is empty before you create or test an instance. Otherwise a warning on a rarely run verb, such as restore or deleteBackup, surfaces only when that verb runs.
+- Add `--strict` to fail the build on any warning. A strict build that fails releases nothing and exits with a non-zero status. Use `--strict` in CI and for production plans. `omnistrate-ctl service-plan release` and `omnistrate-ctl build-from-repo` accept `--strict` too.
+- A build without `--release` or `--release-as-preferred` does not render the workflows, so it returns no warnings.
+
 ### Azure instance-type zone placement
 
 For Azure AKS, `zonePlacementPolicy` belongs in each instance type's
