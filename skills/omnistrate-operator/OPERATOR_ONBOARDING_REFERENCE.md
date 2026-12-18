@@ -475,6 +475,128 @@ Pod-wide limits. ContainerSet Debug Events retain the rendered Pod manifest,
 Kubernetes events, and bounded per-container name, exit code, reason, and logs
 after the Pod is deleted.
 
+**ContainerSet service account and placement.** By default the Pod runs in the
+instance namespace as the workload service account of the Resource,
+`custom-script-sa-<resource key>` (`$sys.deployment.kubernetesServiceAccountName`).
+Its Role allows `get`, `list` and `watch` on Pods, Pod logs, ConfigMaps and
+Secrets in the instance namespace, and it allows nothing outside that namespace.
+By default the Pod runs on the Omnistrate-managed nodes of the Resource or the
+Plan and tolerates the Omnistrate dataplane taint. These `containerSet` fields
+change the defaults, and a ContainerSet without them behaves as before:
+
+- `serviceAccountName` runs the Pod as a service account of the instance
+  namespace. Create the service account and its RBAC in earlier `resource`
+  tasks. The value can use `{{inputs.parameters.*}}`.
+- `nodeSelector` and `affinity` replace the default node affinity when either
+  is set.
+- `tolerations` are added to the default dataplane toleration.
+- `workloadIdentity` runs the Pod as a binding of a managed workload identity
+  (see below). It cannot be combined with `serviceAccountName`.
+
+A helper that used to need a Job, a ServiceAccount, RBAC and cleanup tasks
+becomes one ContainerSet task plus the RBAC `resource` tasks:
+
+```yaml
+- name: run-nodeclaim-cleanup
+  inputs:
+    parameters:
+      - name: instanceId
+  containerSet:
+    serviceAccountName: "{{inputs.parameters.instanceId}}-nodeclaim-cleanup"
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: omnistrate.com/managed-by, operator: In, values: [omnistrate]}
+                - {key: karpenter.sh/nodepool, operator: DoesNotExist}
+    tolerations:
+      - {key: CriticalAddonsOnly, operator: Exists}
+    containers:
+      - name: main
+        image: ghcr.io/omnistrate/alpine-k8s:1.35.10
+        command: [kubectl, get, nodeclaims]
+```
+
+**Managed workload identities.** Define cloud identities for workloads in the
+`managedIdentities` section of the deployment cell configuration (the AWS
+amenities template on AWS). Each identity has an `identifier` of at most 15
+characters, a `description`, `bindings[].serviceAccount.{namespace,name}` and
+cloud permissions. Cloud providers trust a binding only for its exact namespace
+and service account name. Workloads read the cloud identity from a system
+parameter:
+
+| Cloud | Permissions | System parameter |
+|---|---|---|
+| AWS | `permissions.policies.aws` (IAM policy JSON) | `$sys.deploymentCell.aws.managedWorkloadIdentities["<id>"].roleARN` |
+| GCP | `permissions.roles.gcp[].name` | `$sys.deploymentCell.gcp.managedWorkloadIdentities["<id>"].serviceAccountEmail` |
+| Azure | `permissions.roles.azure[].name` | `$sys.deploymentCell.azure.managedWorkloadIdentities["<id>"].clientID` |
+| Nebius | `permissions.roles.nebius[].name`, granted on the project of the cell | `$sys.deploymentCell.nebius.managedWorkloadIdentities["<id>"].serviceAccountID` |
+
+On Nebius, Omnistrate creates a Nebius IAM service account and a group for the
+identity in the project of the cell, grants the group the roles, and creates
+Nebius federated credentials for each binding that trust the OIDC issuer of the
+cell's Managed Kubernetes cluster. A Pod that runs as a bound service account
+mounts a projected token with audience `sts.nebius.com` and exchanges it at
+`https://sts.nebius.com/oauth2/token/exchange` for a 12-hour Nebius access token,
+or uses a Nebius CLI or SDK profile with `service-account-id` and
+`federated-subject-credentials-file-path`. No static key exists. The access
+token works for Nebius APIs and the `nebius` CLI. The Nebius Object Storage
+documentation lists access keys as the authentication of S3 clients, so tools
+such as Barman, xtrabackup, Medusa or Kafka tiered storage still need an access
+key for bucket data.
+
+```yaml
+managedIdentities:
+  - identifier: bucket-admin
+    description: Manages the backup buckets of the instances.
+    bindings:
+      - serviceAccount:
+          namespace: omnistrate-identities
+          name: bucket-admin
+    permissions:
+      roles:
+        nebius:
+          - name: storage.editor
+```
+
+A ContainerSet uses an identity with `workloadIdentity`. The Pod then runs in
+the binding namespace as its service account, so define that namespace and
+service account in a `KubernetesManifest` amenity, and pass instance values as
+input parameters because the Pod cannot read the instance namespace. On Nebius
+the Pod receives the token and `NEBIUS_SERVICE_ACCOUNT_ID`,
+`NEBIUS_FEDERATED_TOKEN_FILE`, `NEBIUS_TOKEN_EXCHANGE_URL` and
+`NEBIUS_PROJECT_ID`; on Azure it receives the `azure.workload.identity/use`
+label.
+
+```yaml
+- name: delete-bucket
+  inputs:
+    parameters:
+      - name: bucketName
+  containerSet:
+    workloadIdentity:
+      identifier: bucket-admin
+    containers:
+      - name: main
+        image: <image with /bin/sh and the nebius CLI>
+        command: [sh, -c]
+        args:
+          - |
+            mkdir -p ~/.nebius
+            cat > ~/.nebius/config.yaml <<CONFIG
+            default: workload
+            profiles:
+              workload:
+                endpoint: api.nebius.cloud
+                parent-id: $NEBIUS_PROJECT_ID
+                auth-type: service account
+                service-account-id: $NEBIUS_SERVICE_ACCOUNT_ID
+                federated-subject-credentials-file-path: $NEBIUS_FEDERATED_TOKEN_FILE
+            CONFIG
+            nebius storage bucket get-by-name --name '{{inputs.parameters.bucketName}}'
+```
+
 **HTTP** asks the DPA in the target data plane to make a bounded request. This
 allows permitted cluster-local URLs; the request does not originate from the
 control plane.
