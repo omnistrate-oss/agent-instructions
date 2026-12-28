@@ -387,7 +387,7 @@ instead of a fresh one; the customer controls routes, endpoints, and egress.
 endpoint on the customer's cluster. Selected per-account at onboarding.
 
 **Design decisions**:
-- Use INTERNAL `networkingType`; expose only what the customer VPC can reach
+- Use `networkingType: PRIVATE`; expose only what the customer VPC can reach
 - Same licensing/backup considerations as BYOC-Account
 
 **Best for**: Regulated finance/government with no-public-egress policies
@@ -1284,6 +1284,8 @@ services:
 ## Reference
 See SOLUTIONS_ARCHITECT_REFERENCE.md for:
 - ServicePlanSpec architecture: mapping charts, operators, Terraform and runbooks to resources, lifecycle workflows, endpoints, deployment models and control plane and data plane splits
+
+See SERVICEPLANSPEC_PATTERNS_REFERENCE.md for opinionated reference architectures (hosted, BYOC, BYO-VPC, PrivateLink, BYOC-K8s, split, air-gapped) and sanitized ServicePlanSpec building blocks: amenities, networking, DNS, metrics, logs, Terraform, system and custom workflows, and clustered services.
 - Technology comparison matrices
 - Domain-specific architecture patterns
 - Compliance requirement checklists

@@ -30,7 +30,7 @@ Add `-o json` for machine-readable output. Any command uses the `omnistrate-ctl`
 
 Use this section to map an application's existing artifacts (container images, Helm charts, Kubernetes operators, Terraform modules, Kustomize overlays, runbooks) onto the structure Omnistrate deploys. The output of this mapping is a ServicePlanSpec skeleton and a short design note that the FDE or operator skill turns into a working Plan.
 
-The section describes structure and decisions. It does not replace the onboarding references, which hold the copyable blocks:
+The section describes structure and decisions. `SERVICEPLANSPEC_PATTERNS_REFERENCE.md` in this skill holds opinionated reference architectures for hosted, BYOC, BYO-VPC, PrivateLink, BYOC-K8s, split and air-gapped Plans, and sanitized building blocks from operator-based services that ran on Omnistrate: amenities, network configuration, DNS and endpoints, metrics, logs, Terraform resources, every system workflow, custom workflows, and clustered services. The onboarding references hold the field-level blocks for each artifact type:
 
 - `omnistrate-fde/HELM_ONBOARDING_REFERENCE.md` covers Helm resources, endpoints, ContainerSet and HTTP workflow templates, and Validation.
 - `omnistrate-fde/TERRAFORM_KUSTOMIZE_REFERENCE.md` covers Terraform and Kustomize resources, outputs, execution identity, and control-plane-side resources.
@@ -160,7 +160,7 @@ A Helm resource has no platform-documented PVC snapshot backup. For a database c
 - Deployment cells run external-dns for the cell's domain. A chart or operator creates a record by declaring an Ingress host, or a `type: LoadBalancer` Service with the external-dns hostname annotation. Which sources external-dns watches can differ by cell, so the FDE skill checks it on the first test deployment.
 - Give each endpoint its own host one label below the instance's host, for example `api.instance-<id>.<cell domain>`, so it matches the per-instance wildcard certificate.
 - HTTP traffic fits an L7 load balancer or an Ingress. TCP traffic (databases, brokers) fits an L4 load balancer, or a `LoadBalancer` Service per member when clients must address each member.
-- For BYOC PrivateLink and BYOC-K8s, design endpoints as internal (`networkingType: INTERNAL`) unless the customer provides a working load balancer.
+- For BYOC PrivateLink and BYOC-K8s, design endpoints as private (`networkingType: PRIVATE`) unless the customer provides a working load balancer. The documented values of `networkingType` are `PUBLIC` and `PRIVATE`.
 - An endpoint that never resolves leaves the instance in `DEPLOYING` even when every pod runs. Plan to verify DNS on the first test deployment.
 
 ### Terraform for auxiliary services
@@ -1085,11 +1085,11 @@ When designing an architecture, the chosen deployment model affects four cross-c
 **BYOC-Account / BYO-VPC / BYOC PrivateLink:**
 - Enable licensing (`x-customer-integrations.licensing` in compose, or `features.CUSTOMER.licensing` in ServicePlanSpec) — software runs outside your perimeter.
 - Minimize cross-account dependencies; use customer IAM roles via the bootstrap role.
-- Design endpoints for private or restricted access; for PrivateLink plans, use INTERNAL `networkingType` and expose only what the customer VPC can reach.
+- Design endpoints for private or restricted access; for PrivateLink plans, use `networkingType: PRIVATE` and expose only what the customer VPC can reach.
 - Backup configuration must assume customer-account object storage; confirm the bootstrap role has write access to S3/GCS/Blob before enabling backup.
 
 **BYOC-K8s:**
-- Expose services via `$sys.network.internalClusterEndpoint` with `networkingType: INTERNAL` (default); use `externalClusterEndpoint` with `networkingType: PUBLIC` only if the customer cluster has a working load balancer.
+- Expose services via `$sys.network.internalClusterEndpoint` with `networkingType: PRIVATE`; use `externalClusterEndpoint` with `networkingType: PUBLIC` only if the customer cluster has a working load balancer.
 - The customer owns the cluster's storage classes, ingress controllers, and DNS — validate these prerequisites during onboarding.
 - Enable licensing — same enforcement need as BYOC-Account.
 - Upgrade timing is partially customer-controlled (they control the cluster and the agent).

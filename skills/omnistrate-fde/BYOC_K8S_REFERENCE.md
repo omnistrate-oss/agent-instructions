@@ -780,7 +780,7 @@ services:
         ports:
           - 9898
         primary: true
-        networkingType: INTERNAL
+        networkingType: PRIVATE
     helmChartConfiguration:
       chartName: podinfo
       chartVersion: 6.14.1
@@ -898,7 +898,7 @@ services:
         ports:
           - 8080
         primary: true
-        networkingType: INTERNAL
+        networkingType: PRIVATE
     helmChartConfiguration:
       chartName: harbor
       chartVersion: 1.15.0
