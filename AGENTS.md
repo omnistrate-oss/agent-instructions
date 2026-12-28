@@ -60,6 +60,7 @@ Use the table below to select the right skill for each request. All four deploym
 | Onboard a Kubernetes operator (CRDs + controller, e.g. CloudNativePG, Strimzi, KubeAI) | **omnistrate-operator** |
 | Add pricing, billing, usage metering, or a marketplace/Chargebee/Clazar integration to an existing plan | **omnistrate-fde** (`BILLING_METERING_REFERENCE.md`) |
 | Debug a FAILED or stuck Omnistrate instance (any artifact type, any deployment model) | **omnistrate-sre** |
+| Inspect managed amenity releases, release policies, or private ECR syncs; switch automatic/manual private publication; copy (with vet/sign hooks), verify, or reconcile one private sync | **omnistrate-managed-artifacts** |
 
 ## Available Skills
 
@@ -177,3 +178,27 @@ Systematically debug failed Omnistrate instance deployments using a progressive 
 - Pod-level investigation with kubectl via Omnistrate remote tunneling (no cloud-provider CLI)
 - Rendered-artifact inspection via `instance debug`: chart values, `.tf` files, CR status (kustomize: workflow events + tunnel, no rendered-artifact view)
 - Common failure-pattern recognition (infrastructure, container lifecycle, probe, per-model)
+
+### Managed Artifact Releases
+**Location**: `skills/omnistrate-managed-artifacts/`
+
+Inspect Omnistrate-managed amenity releases, Base Amenities release policies, and private ECR synchronization. Keeps release selection, registry readiness, and installed cell state separate. Policy changes, sync actions, account setting changes, IAM updates, and rollouts require explicit scope and action-time confirmation; inspection never authorizes them.
+
+**When to use**:
+- Listing or describing published managed releases and their artifact inventory
+- Describing a Base Amenities release policy (`autoUpgrade`, pin, `manualSync`, `effectiveBundleVersion`)
+- Checking private ECR synchronization for a release, destination account, or execution provisioner
+- Guiding an explicitly requested policy change, automatic/manual private-publication change, or one sync copy (with vet/sign hooks), verify, or reconcile
+
+**Do NOT use when**:
+- Publishing the product's own images or private Helm charts → Use **FDE skill** instead
+- Installing the BYOC-K8s agent or handling install kits → Use **FDE skill** (`BYOC_K8S_REFERENCE.md`) instead
+- Instance is failing → Use **SRE skill** instead
+- Upgrading an installed agent
+
+**Key capabilities**:
+- Release, release-policy, and private sync inspection with `omnistrate-ctl managed-artifact`
+- Pinning, `autoUpgrade`, and manual sync semantics, including public-reference fallback
+- Private sync status interpretation (`PENDING`, `IN_PROGRESS`, `READY`, `FAILED`, `SKIPPED`, `MANUAL`)
+- `sync copy` with customer vetter and signer hooks, `sync refresh-status`, and `sync reconcile`
+- Installed release per cell with `deployment-cell describe`
