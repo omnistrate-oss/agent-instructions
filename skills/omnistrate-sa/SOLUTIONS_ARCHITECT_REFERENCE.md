@@ -13,13 +13,250 @@ This document provides detailed reference material for architecting SaaS solutio
 Add `-o json` for machine-readable output. Any command uses the `omnistrate-ctl` CLI (alias `omctl`, authenticate with `omnistrate-ctl login` for everything except `docs`); an Omnistrate MCP server exposes equivalent tools (`mcp__ctl__*`, including the `mcp__ctl__docs_*` search tools) — use those only if the user explicitly asks to work through MCP.
 
 ## Table of Contents
-1. [Compose Spec Extensions Reference](#compose-spec-extensions-reference)
-2. [API Parameter Types & Configuration](#api-parameter-types--configuration)
-3. [System Parameters Catalog](#system-parameters-catalog)
-4. [Multi-Cloud Resource Sizing](#multi-cloud-resource-sizing)
-5. [Integration Patterns](#integration-patterns)
-6. [Architecture Decision Framework](#architecture-decision-framework)
-7. [Production Readiness Checklist](#production-readiness-checklist)
+1. [ServicePlanSpec Architecture](#serviceplanspec-architecture)
+2. [Compose Spec Extensions Reference](#compose-spec-extensions-reference)
+3. [API Parameter Types & Configuration](#api-parameter-types--configuration)
+4. [System Parameters Catalog](#system-parameters-catalog)
+5. [Multi-Cloud Resource Sizing](#multi-cloud-resource-sizing)
+6. [Integration Patterns](#integration-patterns)
+7. [Architecture Decision Framework](#architecture-decision-framework)
+8. [Deployment Model Implications for Architecture](#deployment-model-implications-for-architecture)
+9. [Production Readiness Checklist](#production-readiness-checklist)
+10. [Common Architecture Patterns](#common-architecture-patterns)
+
+---
+
+## ServicePlanSpec Architecture
+
+Use this section to map an application's existing artifacts (container images, Helm charts, Kubernetes operators, Terraform modules, Kustomize overlays, runbooks) onto the structure Omnistrate deploys. The output of this mapping is a ServicePlanSpec skeleton and a short design note that the FDE or operator skill turns into a working Plan.
+
+The section describes structure and decisions. `SERVICEPLANSPEC_PATTERNS_REFERENCE.md` in this skill holds opinionated reference architectures for hosted, BYOC, BYO-VPC, PrivateLink, BYOC-K8s, split and air-gapped Plans, and sanitized building blocks from operator-based services that ran on Omnistrate: amenities, network configuration, DNS and endpoints, metrics, logs, Terraform resources, every system workflow, custom workflows, and clustered services. The onboarding references hold the field-level blocks for each artifact type:
+
+- `omnistrate-fde/HELM_ONBOARDING_REFERENCE.md` covers Helm resources, endpoints, ContainerSet and HTTP workflow templates, and Validation.
+- `omnistrate-fde/TERRAFORM_KUSTOMIZE_REFERENCE.md` covers Terraform and Kustomize resources, outputs, execution identity, and control-plane-side resources.
+- `omnistrate-operator/OPERATOR_ONBOARDING_REFERENCE.md` covers operator resources and every lifecycle verb.
+- `omnistrate-fde/DEPLOYMENT_MODELS_REFERENCE.md` and `omnistrate-fde/BYOC_K8S_REFERENCE.md` cover the deployment blocks and the account and cluster prerequisites.
+
+Confirm every field named here with `omctl docs json-schema service-plan` and `omctl docs plan-spec` before the design leaves this skill. The schema is the source of truth for field names. The guides are the source of truth for behavior.
+
+### When to design a ServicePlanSpec instead of a compose spec
+
+A compose spec fits an application that is a set of containers with volumes, environment variables and ports. Choose a ServicePlanSpec when any of the following holds:
+
+- The application already ships a Helm chart, Kustomize overlay or operator, and the vendor maintains it. Rewriting it as compose discards that work and drifts from upstream.
+- The application needs cloud resources beyond compute and storage, such as object storage buckets, IAM roles, queues, managed databases, KMS keys or DNS records. Terraform resources provision these.
+- The application's day-2 operations (backup, restore, stop, start, failover, rebalancing, version upgrades) need logic that a container restart cannot express. Operator resources and workflows express it.
+- Part of the deployment must run in the provider's control plane account while the rest runs in the deployment cell.
+
+A Plan is built from one spec format, so decide the format before drafting.
+
+### Plan anatomy
+
+A ServicePlanSpec has plan-level fields and a list of resources under `services`. Each resource is one deployable unit with exactly one implementation.
+
+| Plan-level field | Purpose |
+|---|---|
+| `name`, `tenancyType` | The Plan name and tenancy. Operator and Helm plans commonly use `CUSTOM_TENANCY`. |
+| `deployment` | Exactly one deployment model block: `hostedDeployment`, `byoaDeployment` or `onPremDeployment`. |
+| `services` | The resources. |
+| `loadBalancers` | Plan-level L7 (`https`) and L4 (`tcp`) load balancers that route to resources. |
+| `features` | Plan features such as `CUSTOMER.licensing` and `CUSTOM_TERRAFORM_POLICY`. |
+| `systemWorkflows`, `customWorkflows` | Plan-scoped workflows. Most designs define workflows on the resource that owns the state. |
+| `pricing`, `metering`, `billingProviders` | Billing. See `BILLING_METERING_REFERENCE.md` in the FDE skill. |
+
+| Resource implementation | Field on the resource | Use it for |
+|---|---|---|
+| Container image | `image`, `compute`, `storage` | A single container that Omnistrate runs directly. |
+| Helm chart | `helmChartConfiguration` | A vendor or in-house chart, installed and upgraded as a Helm release. |
+| Operator custom resource | `operatorCRDConfiguration` plus `systemWorkflows` | A stateful system whose lifecycle an operator manages. |
+| Terraform or OpenTofu | `terraformConfigurations` | Cloud resources outside Kubernetes. |
+| Kustomize | `kustomizeConfiguration` | Plain Kubernetes manifests with overlays. |
+
+The fields that connect resources:
+
+- `dependsOn` orders resources. A resource starts after the resources it depends on are ready.
+- `internal: true` hides a resource from customers. Infrastructure resources such as Terraform stacks and proxies are internal.
+- `apiParameters` declares the inputs a customer or the provider sets. Declare every parameter on the resource that `instance create` targets, and pass values to dependencies through their own parameters.
+- Templates read values across resources: `{{ $var.<key> }}` reads an API parameter, `{{ $sys.<path> }}` reads a system parameter, and `{{ $<resourceName>.out.<key> }}` reads a Terraform output.
+- `endpointConfiguration` tells the portal and the API which endpoints to show and to monitor.
+- `capabilities` sets platform behavior such as `backupConfiguration`, `enableMultiZone`, `autoscaling` and `dedicatedPlacement`.
+- `deploymentTarget.account: ControlPlane` runs a resource in the provider's control plane account. The default runs it in the deployment cell.
+
+### Mapping existing artifacts to resources
+
+Work through the application's artifacts in this order and record the decision for each one in the design note.
+
+| Artifact the ISV has | Map it to | Notes |
+|---|---|---|
+| A Kubernetes operator with CRDs (CloudNativePG, Strimzi, ECK, a vendor operator) | An operator resource, with the operator and its CRDs installed once per deployment cell | Preferred for stateful systems. See "Prefer Kubernetes operators for stateful systems". |
+| A Helm chart for the application | A Helm resource | Keep the chart unmodified when possible. Map chart values to API parameters through `chartValues`. |
+| A Helm chart that bundles a database or cache subchart | A Helm resource with the subchart disabled, plus a Terraform resource or an operator resource for the dependency | A managed cloud database or an operator gives backups and upgrades that a bundled subchart does not. |
+| Terraform modules for buckets, IAM, queues, KMS, managed databases or DNS | One internal Terraform resource per independent stack | Feed outputs into dependent resources with `{{ $<resourceName>.out.<key> }}`. |
+| Terraform that must act on provider-owned assets | An internal Terraform resource with `deploymentTarget.account: ControlPlane` | See "Split architectures". |
+| Kustomize overlays | A Kustomize resource | Use when the ISV has no chart and does not want one. |
+| Runbooks for backup, restore, failover or maintenance | `systemWorkflows` verbs or `customWorkflows` on the resource that owns the state | See "Lifecycle design with workflows". |
+| A plain container image with no chart | A compose spec, or an `image` resource in a ServicePlanSpec when the rest of the Plan is already a ServicePlanSpec | |
+
+Group resources by lifecycle. A resource is the unit that Omnistrate creates, modifies, stops, backs up and deletes together. Put two components in one resource only when they always change together.
+
+### Prefer Kubernetes operators for stateful systems
+
+When a mature operator exists for a stateful component, design around it. An operator encodes the component's clustering, failover, backup, restore and upgrade logic, and Omnistrate drives it through custom resources. The alternatives require the provider to rebuild that logic in workflows.
+
+- Install the operator and its CRDs once per deployment cell. CRDs are cluster-scoped, so a per-instance install conflicts on the second instance.
+  - A cluster-scoped operator installs as a deployment-cell amenity.
+  - A namespace-scoped operator installs its CRDs as an amenity and the operator itself as a sibling Helm resource that the CR resource depends on.
+  - `operatorCRDConfiguration.helmChartDependencies` is deprecated for installing the operator chart.
+- Map each customer-facing verb to a custom resource change: create applies the CR, modify re-applies it, stop applies the operator's quiesce mechanism, backup applies a Backup CR, and restore creates a new cluster from a snapshot.
+- Check that the operator exposes reliable status fields. `successCondition` and workflow `outputParameters` read them to gate readiness.
+- Check that the operator forwards pod placement fields (affinity, tolerations, node selectors) into the pods it creates. Omnistrate places only the pods it creates itself, so operator-created pods must carry node affinity for the instance's node group.
+
+If no operator exists and the component is stateless, a Helm chart or an image resource is simpler. If no operator exists and the component is stateful, a Helm chart with workflows (ContainerSet and HTTP templates) covers operations that the chart does not.
+
+### Lifecycle design with workflows
+
+Omnistrate expresses lifecycle logic as workflows. A workflow is a DAG of templates. The supported template types are `dag`, `resource` (apply, patch, get or delete one Kubernetes resource), `containerSet` (run dependent containers in one ephemeral pod) and `http` (make an HTTP request from the dataplane agent). Plain Argo `container` templates and inline templates are not supported.
+
+**System workflows** run when Omnistrate performs a lifecycle operation. The verbs in `systemWorkflows` are `create`, `modify`, `update`, `start`, `stop`, `restart`, `delete`, `backup`, `restore`, `deleteBackup`, `failover`, `addCapacity`, `removeCapacity`, `prepare`, `finalize` and `validation`.
+
+- An operator resource defines its lifecycle through these verbs. Nothing happens for a verb that the Plan does not define, so a stop verb without a stop workflow does not stop anything.
+- A Helm resource keeps the Helm install, upgrade and uninstall lifecycle. On the root resource it can add `systemWorkflows.validation` and `customWorkflows`, which supplement the release and do not replace it.
+- `validation` runs automatically after a successful create, modify or restore. A failed validation fails the parent operation, and Omnistrate does not roll back the deployed resources. Use it to prove that the instance works: run a query through a ContainerSet, call a health endpoint through an HTTP template, or read a CR status.
+
+**Custom workflows** are provider-defined verbs that are invoked explicitly from the UI, the API or the CLI. Each custom workflow has a `verb`, a `displayName`, a `scope` that sets who may invoke it, optional `apiParameters` and the workflow body. Use them for operations that are not part of the standard lifecycle:
+
+- Rotate credentials or certificates.
+- Switch the primary replica, rebalance partitions or reindex.
+- Run a schema migration or a data repair job.
+- Trigger an on-demand export, compaction or vacuum.
+- Collect a diagnostic bundle.
+
+Design each lifecycle operation against this checklist:
+
+| Operation | Questions to answer in the design |
+|---|---|
+| Backup | Where does the backup go (the cell's object storage, a Terraform-provisioned bucket, the operator's own store)? What identifies a backup (`$sys.snapshot.id`)? What metadata must restore read later (`backup.outputParameters`)? |
+| Restore | Does restore create a new instance from a snapshot or overwrite in place? Restore to a new instance avoids data loss when the restore fails. |
+| Stop and start | What is the component's native quiesce mechanism (an operator hibernation annotation, a pause field, scaling to zero)? Can a stopped instance still be backed up? |
+| Restart | Is a rolling restart safe, or must the component drain first? |
+| Failover | Does the operator promote a replica on its own, or must a workflow trigger it? |
+| Upgrade | Does a version change need a pre-upgrade backup or a migration step? |
+| Validation | Which check proves the instance serves traffic after create, modify and restore? |
+
+A Helm resource has no platform-documented PVC snapshot backup. For a database chart, design backup around the chart's own backup mechanism writing to a bucket that a Terraform resource provisions, or move the database to an operator or a managed cloud service.
+
+### Using Helm charts
+
+- Prefer the vendor's chart, pinned to a `chartVersion`. Treat chart values as the configuration surface and map the values customers should control to `apiParameters`.
+- Classify chart values into three groups: values the customer sets, values the provider fixes per Plan, and values that must come from Omnistrate (`$sys.*` for the region, the instance ID and the cell domain, and `$secret.*` for provider secrets).
+- Disable bundled dependencies (databases, caches, object stores) when the Plan provisions them another way, and pass the connection details through chart values.
+- A chart may need Kubernetes Secrets at install time. Create them with the chart, a sibling resource, or a workflow, and design this before onboarding.
+- A multi-chart application maps to one Helm resource per chart, ordered with `dependsOn`.
+
+### DNS endpoints and traffic
+
+`endpointConfiguration` is metadata. It tells the portal and the API what to show and which host to health-check. It does not create DNS records or routing for Helm, operator or Kustomize resources. Design how each endpoint gets a DNS record:
+
+- Deployment cells run external-dns for the cell's domain. A chart or operator creates a record by declaring an Ingress host, or a `type: LoadBalancer` Service with the external-dns hostname annotation. Which sources external-dns watches can differ by cell, so the FDE skill checks it on the first test deployment.
+- Give each endpoint its own host one label below the instance's host, for example `api.instance-<id>.<cell domain>`, so it matches the per-instance wildcard certificate.
+- HTTP traffic fits an L7 load balancer or an Ingress. TCP traffic (databases, brokers) fits an L4 load balancer, or a `LoadBalancer` Service per member when clients must address each member.
+- For BYOC PrivateLink and BYOC-K8s, design endpoints as private (`networkingType: PRIVATE`) unless the customer provides a working load balancer. The documented values of `networkingType` are `PUBLIC` and `PRIVATE`.
+- An endpoint that never resolves leaves the instance in `DEPLOYING` even when every pod runs. Plan to verify DNS on the first test deployment.
+
+### Terraform for auxiliary services
+
+Use Terraform resources for everything the application needs that is not a Kubernetes workload:
+
+- Object storage for data, backups and exports.
+- IAM roles and policies for workload identity.
+- Queues, topics, caches and managed databases.
+- KMS keys, secrets stores and certificates.
+- DNS zones and records outside the cell domain.
+
+Design rules:
+
+- Make each Terraform resource internal and give it one responsibility, so that a failure or a change in one stack does not block the others.
+- Expose only what dependents need as outputs, and read them with `{{ $<resourceName>.out.<key> }}`. Declare `requiredOutputs` for outputs that should appear on the resource in the portal and API.
+- Read placement values (region, VPC, subnets, cluster name) from `$sys.*`. Do not ask the customer for values that the platform already knows.
+- For BYOC plans, list the extra cloud permissions the Terraform stacks need under the `CUSTOM_TERRAFORM_POLICY` feature. Omnistrate adds them to the customer's account onboarding.
+- Write one Terraform configuration per cloud provider under `configurationPerCloudProvider` when the Plan supports several clouds.
+
+### Deployment models and where each part runs
+
+The deployment model decides whose account each part of the Plan runs in. Choose it per Plan. A Plan declares one deployment model, so offering several models means one Plan per model, built from the same resources.
+
+| Model | Deployment block | Where workloads run | Where default Terraform runs |
+|---|---|---|---|
+| Hosted | `hostedDeployment` | Deployment cells in the provider's account | The provider's account, in the cell |
+| BYOC (customer account, BYO-VPC, PrivateLink) | `byoaDeployment` | Deployment cells in the customer's cloud account | The customer's account, with the execution identity created during account onboarding |
+| BYOC-K8s | `byoaDeployment` with an on-premises cell (`--cloud-provider byoc-onprem`) | A Kubernetes cluster the customer owns | The documented pattern runs Terraform on the control plane side with explicit credentials for the customer's environment |
+| Air-gapped | `onPremDeployment` | The customer's disconnected environment, through an installer | Confirm with `omctl docs search` before relying on Terraform; the installer and its action hooks prepare the environment |
+
+Architecture consequences:
+
+- Hosted plans can rely on the provider's cloud services and accounts.
+- BYOC plans run in an account the provider does not control. Enable licensing, keep cross-account dependencies to a minimum, and assume backups go to storage in the customer's account.
+- BYOC-K8s plans get no cloud infrastructure from Omnistrate. The customer provides storage classes, ingress, DNS and load balancers, so operator and Helm designs must not assume them. A Plan can also create the customer's cluster itself with a control-plane-side Terraform resource, as described in `BYOC_K8S_REFERENCE.md`.
+- Air-gapped plans ship as installer artifacts. Images are embedded, nothing reaches the internet at install time, and backup and upgrade run through action hooks.
+
+### Split architectures: control plane and data plane
+
+Some designs need resources on both sides of the trust boundary. Omnistrate supports this with `deploymentTarget.account: ControlPlane` on an internal Terraform resource. That resource runs on the Omnistrate-generated control plane cluster in the provider's account. Every other resource runs in the deployment cell.
+
+Run a resource on the control plane side when it acts on assets the provider owns or must exist before the cell does:
+
+- Provider-owned DNS zones and records, registry entries, or license and entitlement records.
+- Cross-account access, such as creating a role in the provider's account that the customer's workload assumes.
+- Resources that create the deployment cell itself, such as a Kubernetes cluster in the customer's environment for a BYOC-K8s Plan that bootstraps its own cell.
+- Calls to provider SaaS APIs that the provider does not want to expose from customer accounts.
+
+Run a resource on the data plane side (the default) when it belongs to one customer's instance: buckets, queues, IAM roles for the workload, and managed databases.
+
+Design rules for split architectures:
+
+- Keep the control plane side small. It runs with the provider's credentials, so every resource there widens the provider's blast radius.
+- Pass values across the boundary only through outputs and API parameters. A data plane resource reads a control plane resource's outputs with `{{ $<resourceName>.out.<key> }}` and lists it in `dependsOn`.
+- A control plane resource reads the customer's cell under `$sys.deploymentCell.customerDeploymentCell.*` when the instance is on a BYOC-K8s cell. For a control plane resource, `$sys.deploymentCell` itself describes the control plane cluster.
+- On AWS, a control plane resource can assume a customer-provided role through a templated `terraformExecutionIdentity`, for example `{{ $var.customerRoleArn }}`. Other clouds reject a templated identity, so a stack for another target authenticates itself, for example through workload identity federation.
+- Each resource waits for its own target cluster. A control plane resource can start while the customer's cell is still pending, and data plane resources start after the cell is ready.
+
+### Worked mappings
+
+These sketches show the mapping, not working specs. The onboarding references hold the field-level blocks.
+
+**PostgreSQL as a service with an operator**
+
+- Resources: an operator CR resource (CloudNativePG `Cluster`) with `systemWorkflows` for create, modify, stop, start, delete, backup, restore and deleteBackup, plus a small internal proxy resource behind a plan-level L4 load balancer.
+- Install: the CloudNativePG operator and CRDs as a deployment-cell amenity.
+- Backup: a Backup CR named from `$sys.snapshot.id`, writing to cell object storage. Restore creates a new cluster from the snapshot.
+- Custom workflows: switch primary, rotate the superuser password.
+- Validation: a ContainerSet that connects and runs a query.
+
+**An application chart with managed dependencies**
+
+- Resources: an internal Terraform resource for the database, the cache and a bucket, and a Helm resource for the application with its bundled subcharts disabled.
+- Wiring: the Helm resource depends on the Terraform resource and reads its outputs into `chartValues`.
+- Endpoints: the chart creates an Ingress with one host per endpoint under the instance's host, and `endpointConfiguration` lists the same hosts.
+- Backup: the managed database's own backups and the bucket's versioning. Custom workflows cover on-demand exports.
+
+**A BYOC Plan with provider-side registration**
+
+- Resources: an internal control plane Terraform resource that creates the instance's DNS record in the provider's zone and records the tenant in the provider's licensing system, an internal data plane Terraform resource for the instance's bucket and IAM role, and the application's Helm resource.
+- Permissions: the data plane stack's extra permissions go under `CUSTOM_TERRAFORM_POLICY`, so customer onboarding grants them.
+- Licensing: enabled, because the software runs in the customer's account.
+
+### Design note template for the handoff
+
+Hand the FDE or operator skill a short note with these headings:
+
+- **Resources:** each resource with its implementation (image, Helm, operator, Terraform or Kustomize), whether it is internal, and its `dependsOn`.
+- **Artifacts:** the chart, operator, module or overlay for each resource, with its source and version.
+- **Parameters:** the customer-facing API parameters and which resource declares each one.
+- **Lifecycle:** for each verb, the workflow or the native mechanism that implements it, and the custom workflows to add.
+- **Endpoints:** each endpoint, its protocol, its host pattern, and what creates its DNS record.
+- **Deployment models:** the Plans to build, one per model, and the per-model differences.
+- **Split:** which resources run with `deploymentTarget.account: ControlPlane`, and why.
+- **Open questions:** anything that needs a live test, such as operator placement support or chart secret requirements.
 
 ---
 
@@ -848,11 +1085,11 @@ When designing an architecture, the chosen deployment model affects four cross-c
 **BYOC-Account / BYO-VPC / BYOC PrivateLink:**
 - Enable licensing (`x-customer-integrations.licensing` in compose, or `features.CUSTOMER.licensing` in ServicePlanSpec) — software runs outside your perimeter.
 - Minimize cross-account dependencies; use customer IAM roles via the bootstrap role.
-- Design endpoints for private or restricted access; for PrivateLink plans, use INTERNAL `networkingType` and expose only what the customer VPC can reach.
+- Design endpoints for private or restricted access; for PrivateLink plans, use `networkingType: PRIVATE` and expose only what the customer VPC can reach.
 - Backup configuration must assume customer-account object storage; confirm the bootstrap role has write access to S3/GCS/Blob before enabling backup.
 
 **BYOC-K8s:**
-- Expose services via `$sys.network.internalClusterEndpoint` with `networkingType: INTERNAL` (default); use `externalClusterEndpoint` with `networkingType: PUBLIC` only if the customer cluster has a working load balancer.
+- Expose services via `$sys.network.internalClusterEndpoint` with `networkingType: PRIVATE`; use `externalClusterEndpoint` with `networkingType: PUBLIC` only if the customer cluster has a working load balancer.
 - The customer owns the cluster's storage classes, ingress controllers, and DNS — validate these prerequisites during onboarding.
 - Enable licensing — same enforcement need as BYOC-Account.
 - Upgrade timing is partially customer-controlled (they control the cluster and the agent).

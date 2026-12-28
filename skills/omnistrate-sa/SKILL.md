@@ -387,7 +387,7 @@ instead of a fresh one; the customer controls routes, endpoints, and egress.
 endpoint on the customer's cluster. Selected per-account at onboarding.
 
 **Design decisions**:
-- Use INTERNAL `networkingType`; expose only what the customer VPC can reach
+- Use `networkingType: PRIVATE`; expose only what the customer VPC can reach
 - Same licensing/backup considerations as BYOC-Account
 
 **Best for**: Regulated finance/government with no-public-egress policies
@@ -1060,8 +1060,11 @@ Before drafting the handoff, decide which artifact format the FDE skill (or oper
 | Cloud-managed services (RDS, CloudSQL, Azure DB) in the architecture, provisioned via Terraform/OpenTofu | **Terraform ServicePlanSpec skeleton** | Recommend a `terraformConfigurations` skeleton; FDE uses `TERRAFORM_KUSTOMIZE_REFERENCE.md` |
 | Data infrastructure managed by a Kubernetes operator (e.g., CloudNativePG, Strimzi, KubeAI) | **Operator** | Do NOT produce compose or helm; hand off to the **omnistrate-operator** skill (separate install) |
 | Mixed stack (e.g., Terraform infra + Helm app) | **Mixed ServicePlanSpec skeleton** | Recommend combined spec with `dependsOn`; FDE uses both `HELM_ONBOARDING_REFERENCE.md` and `TERRAFORM_KUSTOMIZE_REFERENCE.md` |
+| Some Terraform must act on provider-owned assets (provider DNS, registry or license records, cross-account roles, or creating the customer's cluster) | **Split ServicePlanSpec skeleton** | Mark those Terraform resources `deploymentTarget.account: ControlPlane`; FDE uses `TERRAFORM_KUSTOMIZE_REFERENCE.md` §Control-plane-side resources |
 
 **Decision rule**: if the user has containers only and no existing Helm/Terraform artifacts, default to Docker Compose — it is the quickest path to a running instance. Escalate to Helm/Terraform only when those artifacts already exist or when the architecture inherently requires cloud-managed services.
+
+For any ServicePlanSpec output, map the artifacts with `SOLUTIONS_ARCHITECT_REFERENCE.md` §"ServicePlanSpec Architecture". It covers the resource types, operator-first design for stateful components, lifecycle design with `systemWorkflows` and `customWorkflows`, Helm charts, DNS endpoints, Terraform for auxiliary services, deployment models, and control plane and data plane splits. Hand off the design note described at the end of that section.
 
 ### Phase 11: Handoff to FDE Skill
 
@@ -1280,6 +1283,9 @@ services:
 
 ## Reference
 See SOLUTIONS_ARCHITECT_REFERENCE.md for:
+- ServicePlanSpec architecture: mapping charts, operators, Terraform and runbooks to resources, lifecycle workflows, endpoints, deployment models and control plane and data plane splits
+
+See SERVICEPLANSPEC_PATTERNS_REFERENCE.md for opinionated reference architectures (hosted, BYOC, BYO-VPC, PrivateLink, BYOC-K8s, split, air-gapped) and sanitized ServicePlanSpec building blocks: amenities, networking, DNS, metrics, logs, Terraform, system and custom workflows, and clustered services.
 - Technology comparison matrices
 - Domain-specific architecture patterns
 - Compliance requirement checklists
