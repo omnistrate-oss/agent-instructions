@@ -287,8 +287,8 @@ then deploy instances with `--customer-account-id`).
     state changes under `systemWorkflows.prepare`; use optional
     `systemWorkflows.finalize` for cleanup. Finalize requires Prepare, while
     Prepare can stand alone. Finalize runs after Prepare starts even when
-    Prepare or the mutation fails, so required cleanup must not assume every
-    Prepare output exists.
+    Prepare or the mutation fails, and Prepare outputs exist only when Prepare
+    succeeded, so restore required state from a constant or a `$var.*` value.
 13. **Validation is a system workflow, not a custom workflow.** Put automatic
     post-operation checks under `systemWorkflows.validation`; explicit
     provider/customer actions remain under `customWorkflows`. Validation failure
@@ -311,8 +311,8 @@ then deploy instances with `--customer-account-id`).
 | "The operator's pods will schedule fine by default" | Omnistrate places only containers it creates. Pin operator-created pods to the managed node group via CR affinity (reference §8). |
 | "I'll install the operator via helmChartDependencies" | Deprecated. Cluster-scoped → cell amenity; namespace-scoped → hybrid (amenity CRDs + sibling service). |
 | "I'll put post-create verification in a custom workflow." | Custom workflows run only when explicitly invoked. Put automatic checks under `systemWorkflows.validation`; use `$sys.validation.operation` to distinguish `CREATE`, `MODIFY`, and `RESTORE`. |
-| "Finalize can always restore from `$sys.finalize.prepareOutputs`." | Finalize also runs after a started Prepare fails. Use a stable Plan parameter, independently persisted state, or cleanup logic that tolerates a missing output. |
-| "Finalize lifecycle booleans are arbitrary status hints." | Treat them as a state tuple: success is `true, true, true, true`; Prepare failure is `true, false, false, false`; mutation failure after Prepare is `true, true, true, false`. Finalize never runs with `prepareStarted: false`. |
+| "Finalize can always restore from `$sys.finalize.prepareOutputs`." | Prepare outputs exist only when Prepare succeeded, and Finalize also runs when Prepare fails. A missing output fails Finalize with `unresolved workflow input parameters`, so restore required state from a constant or a `$var.*` value. |
+| "Finalize needs more lifecycle state than two booleans." | `$sys.finalize.prepareSucceeded` and `$sys.finalize.mutationSucceeded` cover every case: `true, true` on success, `true, false` when the mutation failed, and `false, false` when Prepare failed or its outcome is unknown. |
 | "I'll select operator pods with `omnistrate.com/resource`." | Use labels the operator actually puts on its pods, such as `cnpg.io/cluster` for CloudNativePG. The resource label is used for managed-node placement and is not a generic workload-pod label. |
 | "A plain Argo `container` or inline task template should work." | It is outside the supported subset. Use named `dag`, `resource`, `containerSet`, or `http` templates; use a one-container ContainerSet for a single process. |
 | "This ctl flag probably exists" | Verify with `--help` before using it; verify spec fields with `omctl docs json-schema service-plan`. |

@@ -640,8 +640,8 @@ redaction and truncation metadata identifies diagnostics that were altered.
 
 | Verb | Trigger | Extra context variables | Typical shape |
 |---|---|---|---|
-| `prepare` | automatically before create/modify mutations | `$sys.prepare.operation`, `.requestVerb`, `.attemptId`, `.changedKeys`, `.currentParameters`, `.proposedParameters` | quota preflight or temporary safety changes before the primary mutation |
-| `finalize` | after Prepare starts, including Prepare/mutation failure | `$sys.finalize.prepareOutputs`, `$sys.finalize.prepareStarted`, `$sys.finalize.prepareSucceeded`, `$sys.finalize.mutationStarted`, `$sys.finalize.mutationSucceeded`, `$sys.finalize.failurePhase`, `$sys.finalize.operation` | restore temporary state or perform cleanup; optional, but requires Prepare |
+| `prepare` | automatically before create/modify mutations | `$sys.prepare.operation` | quota preflight or temporary safety changes before the primary mutation |
+| `finalize` | after Prepare starts, including Prepare/mutation failure | `$sys.finalize.operation`, `.prepareSucceeded`, `.mutationSucceeded`, `.prepareOutputs` | restore temporary state or perform cleanup; optional, but requires Prepare |
 | `create` | instance create | — | secrets → apply CR (successCondition = ready) |
 | `modify` | instance modify | — | re-apply CR with new `$var` values; same `metadata.name` |
 | `start` | instance start | — | `action: patch` — undo the quiesce (e.g. CNPG `cnpg.io/hibernation: "off"`) |
@@ -666,19 +666,25 @@ operation. Validation runs only after Prepare, the mutation, and Finalize
 succeed. Prepare can be configured alone, but Finalize cannot be configured
 without Prepare.
 
-Prepare outputs are scoped to the current mutation attempt and are passed only
-to Finalize. Password and Secret inputs are omitted from the current/proposed
-parameter snapshots. Because Finalize can run after a partial Prepare failure,
-do not unconditionally dereference an output that may not exist. Use a stable
-Plan parameter for required restoration state, persist dynamically discovered
-state independently, or make cleanup tolerate the missing value.
+Prepare and Finalize receive the same `$var.*` values as other workflows: the
+proposed values of the create or modify, without Password and Secret
+parameters. Finalize runs only when Prepare started, so it sees one of three
+outcomes:
 
-When Finalize executes, `$sys.finalize.prepareStarted` is always `true`;
-Finalize is not invoked if Prepare did not start. A successful mutation reports
-`prepareStarted`, `prepareSucceeded`, `mutationStarted`, and
-`mutationSucceeded` as `true`. A Prepare failure reports `true, false, false,
-false`. A primary mutation failure after successful Prepare reports `true,
-true, true, false`, with `$sys.finalize.failurePhase` set to `mutation`.
+| Outcome | `prepareSucceeded` | `mutationSucceeded` |
+|---|---|---|
+| Prepare and the mutation succeeded | `true` | `true` |
+| Prepare succeeded, the mutation failed | `true` | `false` |
+| Prepare failed, or its outcome is unknown | `false` | `false` |
+
+"Unknown" covers a Prepare whose state was lost, for example on a timeout; the
+mutation may have started.
+
+Prepare outputs exist only when the whole Prepare run succeeded, belong to that
+run, and are passed only to Finalize as `$sys.finalize.prepareOutputs.<name>`.
+A Finalize that references a missing output fails with `unresolved workflow
+input parameters`. Restore required state from a constant or a `$var.*` value,
+not from a Prepare output.
 
 For a temporary PodDisruptionBudget, select labels the operator actually puts
 on its pods—for example, `cnpg.io/cluster: "{{ $sys.instanceId }}"` for
@@ -689,7 +695,10 @@ restore the stable baseline in Finalize.
 For cloud quota checks, use `$sys.deploymentCell.cloudProviderName`,
 `$sys.deploymentCell.cloudProviderAccountID`, and
 `$sys.deploymentCell.region`; dispatch to AWS account, GCP project, or Azure
-subscription quota logic and fail Prepare when proposed capacity exceeds quota.
+subscription quota logic and fail Prepare when proposed capacity exceeds quota. For
+operator resources, Prepare currently runs after the namespace, network,
+compute, and storage are created, so a failed quota check blocks the primary
+mutation but not that infrastructure.
 
 ### Validation system workflow
 
@@ -990,8 +999,8 @@ manifest: |
 | `$sys.snapshot.id`, `$sys.snapshot.time` | backup/deleteBackup context |
 | `$sys.restore.snapshotId/.snapshotTime/.metadata.<k>` | restore context |
 | `$sys.sourceInstanceId`, `$sys.targetInstanceId` | restore source/target |
-| `$sys.prepare.*` | pre-mutation context: operation, request verb, attempt ID, changed keys, and filtered current/proposed parameters |
-| `$sys.finalize.*` | Prepare outputs and Prepare/mutation success or failure state for cleanup |
+| `$sys.prepare.*` | `operation` (`CREATE` or `MODIFY`) of the mutation that Prepare gates |
+| `$sys.finalize.*` | `operation`, `prepareSucceeded`, `mutationSucceeded`, and the Prepare outputs under `prepareOutputs` |
 | `$sys.validation.operation` | Validation trigger: `CREATE`, `MODIFY`, or `RESTORE`; patch/update/upgrade mutations use `MODIFY` |
 | `$func.base64encode(x)` | e.g. secret `data:` values |
 
