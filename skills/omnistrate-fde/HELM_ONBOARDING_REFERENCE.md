@@ -1446,22 +1446,34 @@ is `helm upgrade` with no explicit values flag — chart defaults for unchanged 
 
 ---
 
-## Workflow templates, custom workflows, and Validation
+## Workflow templates, custom workflows, and mutation hooks
 
 A Helm-backed Resource can define `customWorkflows` and the
-`systemWorkflows.validation` system workflow next to `helmChartConfiguration`.
-These workflows supplement the normal Helm install, upgrade, and uninstall
-lifecycle; they do not replace it.
+`systemWorkflows.prepare`, `systemWorkflows.finalize`, and
+`systemWorkflows.validation` system workflows next to
+`helmChartConfiguration`. These workflows supplement the normal Helm install,
+upgrade, and uninstall lifecycle; they do not replace it.
 
 - **Custom workflows** are provider-defined actions invoked explicitly from the
   UI, API, or CLI.
+- **Prepare** runs automatically before create and modify mutations. A failure
+  blocks the Helm install or upgrade.
+- **Finalize** is optional, requires Prepare, and runs after Prepare starts,
+  including when Prepare or the Helm mutation fails. Prepare can be configured
+  without Finalize.
 - **Validation** is an internal system workflow invoked automatically after a
-  successful create, modify, or restore deployment step. A failed Validation
-  workflow fails the parent lifecycle operation. Omnistrate does not
-  automatically roll back the Helm release.
+  successful create, modify, or restore deployment step. For mutations with
+  hooks, it runs only after Prepare, Helm, and Finalize succeed. A failed
+  Validation workflow fails the parent lifecycle operation. Omnistrate does
+  not automatically roll back the Helm release.
 - Patch, parameter-update, and version-upgrade mutations that use the update
-  lifecycle are exposed to Validation as `MODIFY` through
-  `$sys.validation.operation`. The other values are `CREATE` and `RESTORE`.
+  lifecycle are exposed to the hooks as `MODIFY`. Validation also receives
+  `MODIFY` through `$sys.validation.operation`; its other values are `CREATE`
+  and `RESTORE`.
+
+Mutation ordering is Prepare → Helm install/upgrade → Finalize → Validation.
+Prepare and Finalize diagnostics appear under the **Prepare** and **Finalize**
+workflow groups.
 
 ### Supported workflow-template subset
 
@@ -1494,6 +1506,46 @@ Downstream tasks can consume:
   response body.
 - `{{tasks.<task>.outputs.parameters.<name>}}` — a named ContainerSet file
   output.
+
+### Prepare and Finalize mutation hooks
+
+Prepare and Finalize receive the same parameters as other workflows: `$var.*`
+holds the proposed values of the create or modify, without Password and Secret
+parameters, plus the usual `$sys.*` values. They add only:
+
+| Workflow | Added parameters |
+|---|---|
+| Prepare | `$sys.prepare.operation` (`CREATE` or `MODIFY`) |
+| Finalize | `$sys.finalize.operation`, `$sys.finalize.prepareSucceeded`, `$sys.finalize.mutationSucceeded`, `$sys.finalize.prepareOutputs.<name>` |
+
+Finalize runs only when Prepare started, so it sees one of three outcomes:
+
+| Outcome | `prepareSucceeded` | `mutationSucceeded` |
+|---|---|---|
+| Prepare and the Helm mutation succeeded | `true` | `true` |
+| Prepare succeeded, the Helm mutation failed | `true` | `false` |
+| Prepare failed, or its outcome is unknown | `false` | `false` |
+
+"Unknown" covers a Prepare whose state was lost, for example on a timeout; the
+Helm mutation may have started.
+
+Declare Prepare outputs under `systemWorkflows.prepare.outputParameters` and
+read them in Finalize as `$sys.finalize.prepareOutputs.<name>`. They exist only
+when the whole Prepare run succeeded, belong to that run, and are not
+deployment outputs. A Finalize that references a missing output fails with
+`unresolved workflow input parameters`. A Finalize that must restore state
+after a Prepare failure should restore from a constant or a `$var.*` value,
+not from a Prepare output.
+
+Cloud quota preflight checks should use
+`$sys.deploymentCell.cloudProviderName`,
+`$sys.deploymentCell.cloudProviderAccountID`, and
+`$sys.deploymentCell.region`. Dispatch provider-specific logic for AWS account
+quotas, GCP project quotas, and Azure subscription quotas, and fail Prepare with
+a nonzero exit when the proposed capacity exceeds quota. For Helm resources,
+Prepare currently runs after the namespace, network, compute, and storage are
+created, so a failed quota check blocks the Helm install but not that
+infrastructure.
 
 ### ContainerSet templates
 
